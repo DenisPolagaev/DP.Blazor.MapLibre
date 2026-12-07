@@ -188,8 +188,9 @@ public class MapLibre619ContractTests
 
         var root = JsonDocument.Parse(JsonSerializer.Serialize(expression)).RootElement;
 
-        Assert.Equal("interpolate", root[0].GetString());
-        Assert.Equal("oklch", root[1][0].GetString());
+        // The colour space is its own operator: ["interpolate-oklch", ["linear"], ["zoom"], ...].
+        Assert.Equal("interpolate-oklch", root[0].GetString());
+        Assert.Equal("linear", root[1][0].GetString());
         Assert.Equal("zoom", root[2][0].GetString());
         Assert.Equal(0, root[3].GetDouble());
         Assert.Equal("#ffffff", root[4].GetString());
@@ -202,7 +203,8 @@ public class MapLibre619ContractTests
 
         var root = JsonDocument.Parse(JsonSerializer.Serialize(expression)).RootElement;
 
-        Assert.Equal("oklab", root[1][0].GetString());
+        Assert.Equal("interpolate-oklab", root[0].GetString());
+        Assert.Equal("linear", root[1][0].GetString());
         Assert.Equal("get", root[2][0].GetString());
         Assert.Equal("ndvi", root[2][1].GetString());
     }

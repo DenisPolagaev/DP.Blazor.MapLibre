@@ -1,6 +1,6 @@
 # Map API methods (selected)
 
-The `MapLibre` component wraps MapLibre GL JS 6.19.0. Key methods:
+The `MapLibre` component wraps MapLibre GL JS 6.21.0. Key methods:
 
 ## Style and terrain
 

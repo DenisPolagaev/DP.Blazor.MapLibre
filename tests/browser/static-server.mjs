@@ -58,8 +58,20 @@ function resolveFile(urlPath) {
   return file;
 }
 
+function isMissingTileRequest(urlPath) {
+  // The 404-tile regression spec (runtime.spec.ts) needs a real 404, not the
+  // generic 403 for unknown absolute paths.
+  return urlPath.startsWith('/__missing/');
+}
+
 const server = http.createServer((req, res) => {
   const urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
+  if (isMissingTileRequest(urlPath)) {
+    res.writeHead(404, { 'Content-Type': 'text/plain' });
+    res.end('Not found');
+    return;
+  }
+
   const filePath = resolveFile(urlPath);
   if (!filePath) {
     res.writeHead(403);

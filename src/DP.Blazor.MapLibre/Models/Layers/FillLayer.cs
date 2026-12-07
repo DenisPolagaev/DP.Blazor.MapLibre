@@ -310,6 +310,19 @@ public class FillLayerPaint
     public OneOf<object, JsonArray>? FillPattern { get; set; }
 
     /// <summary>
+    /// The distance from each fill corner, measured along the adjacent edges, that is replaced
+    /// by a rounded corner (MapLibre 6.21+). A value of <c>0</c> disables rounded corners.
+    /// </summary>
+    /// <remarks>
+    /// Optional number, at least <c>0</c>, in meters. Defaults to <c>0</c>. Not data-driven and
+    /// not transitionable; it accepts zoom <c>interpolate</c> expressions.
+    /// </remarks>
+    [JsonPropertyName("fill-rounded-corner-distance")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [JsonConverter(typeof(OneOfJsonConverter<double>))]
+    public OneOf<double, JsonArray>? FillRoundedCornerDistance { get; set; }
+
+    /// <summary>
     /// The opacity of the entire fill layer. Not data-driven.
     /// </summary>
     [JsonPropertyName("fill-layer-opacity")]
@@ -319,8 +332,7 @@ public class FillLayerPaint
 
     /// <summary>
     /// The blend mode used to composite this fill layer with the layers below it
-    /// (MapLibre 6.18+): <c>normal</c>, <c>multiply</c>, <c>color</c>, <c>luminosity</c>,
-    /// <c>plus-lighter</c>, <c>screen</c> or <c>overlay</c>. Not data-driven.
+    /// (MapLibre 6.18+). See <see cref="BlendModes"/> for the full W3C set (MapLibre 6.20+). Not data-driven.
     /// </summary>
     [JsonPropertyName("fill-layer-blend")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

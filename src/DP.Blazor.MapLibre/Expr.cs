@@ -11,6 +11,12 @@ public static class Expr
     /// <summary>The current map zoom level.</summary>
     public static object[] Zoom { get; } = ["zoom"];
 
+    /// <summary>The current map pitch in degrees. Allowed in layer filters since MapLibre 6.21.</summary>
+    public static object[] Pitch { get; } = ["pitch"];
+
+    /// <summary>The current map bearing in degrees. Allowed in layer filters since MapLibre 6.21.</summary>
+    public static object[] Bearing { get; } = ["bearing"];
+
     /// <summary>Equality: property == value.</summary>
     public static object[] Eq(string property, object value) => ["==", Get(property), value];
 
@@ -128,11 +134,14 @@ public static class Expr
     public static object[] InterpolateZoomOklch(params object[] stops) =>
         InterpolateWith(Zoom, "oklch", stops);
 
+    // The colour space is its own expression operator (`interpolate-oklab` / `interpolate-oklch`),
+    // exactly like `interpolate-hcl`/`interpolate-lab`; `["interpolate", ["oklab"], ...]` is not a
+    // valid interpolation type and MapLibre rejects the whole layer, so the operator name carries it.
     private static object[] InterpolateWith(object input, string space, object[] stops)
     {
         var result = new object[stops.Length + 3];
-        result[0] = "interpolate";
-        result[1] = new object[] { space };
+        result[0] = $"interpolate-{space}";
+        result[1] = new object[] { "linear" };
         result[2] = input;
         Array.Copy(stops, 0, result, 3, stops.Length);
         return result;

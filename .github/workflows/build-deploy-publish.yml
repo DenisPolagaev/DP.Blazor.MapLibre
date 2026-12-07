@@ -83,6 +83,11 @@ jobs:
           npm run build
           npm test
 
+      - name: Committed facade output is current
+        # Never publish a package whose committed wwwroot/js/runtime lags its TypeScript sources.
+        working-directory: src/DP.Blazor.MapLibre/ts
+        run: git diff --exit-code -- ../wwwroot/js/runtime
+
       - name: Build library and plugins
         run: |
           VERSION_ARG=""

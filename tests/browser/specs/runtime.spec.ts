@@ -102,4 +102,59 @@ test.describe('MapLibre runtime (real module)', () => {
 
     expect(['unavailable', 'deferred', 'requested', 'loading', 'loaded', 'error']).toContain(status);
   });
+
+  test('load and idle fire when the last tiles answer 404', async ({ page }) => {
+    // MapLibre 6.21 made load/idle settle after the final tile errors (before that, a
+    // product whose archives are missing kept the map "loading" until a host timeout).
+    const outcome = await page.evaluate(async () => {
+      const api = (window as any).__api;
+      const container = document.createElement('div');
+      container.id = 'missing-tiles-map';
+      container.style.cssText = 'position:absolute;left:0;top:0;width:320px;height:240px;';
+      document.body.appendChild(container);
+
+      const map = await api.initializeMap(
+        {
+          container: container.id,
+          style: {
+            version: 8,
+            sources: {
+              missing: { type: 'vector', tiles: ['/__missing/{z}/{x}/{y}.pbf'] },
+            },
+            layers: [
+              { id: 'missing-fill', type: 'fill', source: 'missing', 'source-layer': 'missing' },
+            ],
+          },
+          center: [0, 0],
+          zoom: 1,
+          attributionControl: false,
+        },
+        { invokeMethodAsync: async () => undefined, invokeMethod: () => 'null' },
+        null);
+
+      return await new Promise<any>((resolve) => {
+        let loaded = Boolean(map.loaded());
+        let idle = false;
+        const finish = (timedOut: boolean) => {
+          clearTimeout(timer);
+          resolve({ loaded, idle, timedOut });
+        };
+        const timer = setTimeout(() => finish(true), 8000);
+
+        map.once('load', () => {
+          loaded = true;
+        });
+        map.once('idle', () => {
+          idle = true;
+          if (loaded) {
+            finish(false);
+          }
+        });
+      });
+    });
+
+    expect(outcome.loaded).toBe(true);
+    expect(outcome.idle).toBe(true);
+    expect(outcome.timedOut).toBe(false);
+  });
 });

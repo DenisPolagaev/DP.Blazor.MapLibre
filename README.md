@@ -49,12 +49,12 @@ Add MapLibre CSS in your app:
 
 The JS bundle is ESM (`maplibre-gl.mjs` + worker) and is loaded by the component via `prepareMapLibreGl`. Do not use a classic `<script src="…/maplibre-gl.js">` tag.
 
-Targets: the core library targets **.NET 8 / 9 / 10**; the optional plugins additionally target **.NET 11** (preview). Bundled MapLibre GL JS: **6.19.0** (ESM: `maplibre-gl.mjs` + worker, restored via LibMan). The bundled version is exposed as `MapLibreGl.Version`.
+Targets: the core library targets **.NET 8 / 9 / 10**; the optional plugins additionally target **.NET 11** (preview). Bundled MapLibre GL JS: **6.21.0** (ESM: `maplibre-gl.mjs` + worker, restored via LibMan). The bundled version is exposed as `MapLibreGl.Version`.
 
 ### Static-host requirements
 
 - **Serve `.mjs` as JavaScript.** The bundle is loaded with `import()` and the worker with `new Worker(..., { type: "module" })`; both are rejected if the host serves `.mjs` with a non-JS MIME type (`application/octet-stream`). ASP.NET Core serves `.mjs` correctly out of the box. For IIS add `<mimeMap fileExtension=".mjs" mimeType="text/javascript" />`; for nginx include `mime.types` or add `types { text/javascript mjs; }`.
-- **Cache-busting.** The ESM import and the worker URL are suffixed with `?v=<MapLibreGl.Version>` so hosts that cache `_content` assets immutably (`Cache-Control: public, max-age=31536000, immutable`) still fetch the new bundle after a library upgrade.
+- **Cache-busting.** The ESM import and the worker URL are suffixed with `?v=<MapLibreGl.Version>` so hosts that cache `_content` assets immutably (`Cache-Control: public, max-age=31536000, immutable`) still fetch the new bundle after a library upgrade. `MapLibrePluginModules` appends the same kind of token (`?v=<assembly informational version>`) to the core interop module, the plugin runtime and every plugin module, so an upgraded package is not served from a stale module cache either.
 
 ## Typed interop facade
 

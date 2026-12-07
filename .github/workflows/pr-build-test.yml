@@ -29,6 +29,12 @@ jobs:
           npm run build
           npm test
 
+      - name: Committed facade output is current
+        # wwwroot/js/runtime is committed; a source change that was not rebuilt would otherwise
+        # ship stale JavaScript with a matching .NET assembly.
+        working-directory: src/DP.Blazor.MapLibre/ts
+        run: git diff --exit-code -- ../wwwroot/js/runtime
+
   pr-projects:
     name: Discover projects
     runs-on: ubuntu-latest

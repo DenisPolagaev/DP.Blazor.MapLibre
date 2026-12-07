@@ -291,7 +291,7 @@ public partial class MapLibre : ComponentBase, IAsyncDisposable
         try
         {
             _jsModule = await JsRuntime.InvokeAsync<IJSObjectReference>("import",
-                "./_content/DP.Blazor.MapLibre/MapLibre.razor.js");
+                MapLibrePluginModules.WithVersion(MapLibrePluginModules.CoreModulePath));
 
             // MapLibre GL JS v6 is ESM-only; prepareMapLibreGl exposes the exports as a mutable globalThis.maplibregl.
             await InvokeMapJsVoidAsync("prepareMapLibreGl", MapLibreGl.Version);

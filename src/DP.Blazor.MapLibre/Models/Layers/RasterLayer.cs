@@ -63,7 +63,8 @@ public class RasterLayerPaint
     public OneOf<string, JsonArray>? RasterResampling { get; set; }
 
     /// <summary>
-    /// The blend mode used to composite this raster layer with the layers below it
+    /// The blend mode used to composite this raster layer with the layers below it.
+    /// See <see cref="BlendModes"/> for the full W3C set (MapLibre 6.20+).
     /// (MapLibre 6.18+): <c>normal</c>, <c>multiply</c>, <c>color</c>, <c>luminosity</c>,
     /// <c>plus-lighter</c>, <c>screen</c> or <c>overlay</c>. Not data-driven.
     /// </summary>

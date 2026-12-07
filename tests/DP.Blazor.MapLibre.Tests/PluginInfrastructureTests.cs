@@ -26,10 +26,12 @@ public class PluginInfrastructureTests
 
         public RecordingModule ModuleFor(string path)
         {
-            if (!_modules.TryGetValue(path, out var module))
+            // Imports carry the asset cache-busting query; module identity is the path without it.
+            var key = path.Split('?', 2)[0];
+            if (!_modules.TryGetValue(key, out var module))
             {
-                module = new RecordingModule(path);
-                _modules[path] = module;
+                module = new RecordingModule(key);
+                _modules[key] = module;
             }
 
             return module;
@@ -159,8 +161,8 @@ public class PluginInfrastructureTests
         await plugin.InitializeAsync(map, runtime);
 
         runtime.ImportedPaths.Should().Equal(
-            MapLibrePluginModules.CoreModulePath,
-            "./test/Test.js");
+            MapLibrePluginModules.WithVersion(MapLibrePluginModules.CoreModulePath),
+            MapLibrePluginModules.WithVersion("./test/Test.js"));
 
         var pluginModule = runtime.ModuleFor("./test/Test.js");
         pluginModule.WasCalled("initialize").Should().BeTrue();
@@ -169,6 +171,18 @@ public class PluginInfrastructureTests
         runtime.ModuleFor(MapLibrePluginModules.CoreModulePath).Disposed.Should().BeTrue();
         plugin.IsInitialized.Should().BeTrue();
         plugin.InitializeCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Initialize_Busts_The_Cache_For_The_Core_And_Plugin_Modules()
+    {
+        var (runtime, map) = CreateEnvironment();
+        var plugin = new TestJsPlugin();
+
+        await plugin.InitializeAsync(map, runtime);
+
+        var token = $"?v={Uri.EscapeDataString(MapLibrePluginModules.AssetsVersion)}";
+        runtime.ImportedPaths.Should().OnlyContain(path => path.EndsWith(token, StringComparison.Ordinal));
     }
 
     [Fact]

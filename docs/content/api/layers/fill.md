@@ -2,7 +2,7 @@
 
 C# type: `FillLayer` — requires `source` (and `source-layer` for vector tiles).
 
-Key paint properties: `FillColor`, `FillOpacity`, `FillOutlineColor`, `FillPattern`, `FillLayerOpacity`, `FillEmissiveStrength`.
+Key paint properties: `FillColor`, `FillOpacity`, `FillOutlineColor`, `FillPattern`, `FillRoundedCornerDistance` (MapLibre 6.21+), `FillLayerOpacity`, `FillEmissiveStrength`.
 
 Layout: `FillSortKey`, `Visibility`.
 

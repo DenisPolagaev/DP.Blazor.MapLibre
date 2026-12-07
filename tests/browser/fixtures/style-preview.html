@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <title>MapLibre: blend modes и Oklab — предпросмотр</title>
+  <link rel="stylesheet" href="/_content/DP.Blazor.MapLibre/maplibre-gl/dist/maplibre-gl.css" />
+  <style>
+    :root { color-scheme: dark; }
+    body { margin: 0; background: #0b0f14; color: #e6edf3; font: 14px/1.5 "Segoe UI", system-ui, sans-serif; }
+    .wrap { width: 1280px; margin: 0 auto; padding: 20px 24px 40px; }
+    h1 { font-size: 22px; margin: 0 0 6px; }
+    h2 { font-size: 17px; margin: 26px 0 10px; }
+    p.lede { margin: 0 0 14px; color: #9fb0c0; max-width: 92ch; }
+    .shell { position: relative; width: 1220px; height: 610px; border: 1px solid #243040; border-radius: 10px; overflow: hidden; }
+    .map { position: absolute; inset: 0; }
+    .labels { position: absolute; inset: 0; display: grid; pointer-events: none; }
+    .labels.g32 { grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(2, 1fr); }
+    .labels.g22 { grid-template-columns: repeat(2, 1fr); grid-template-rows: repeat(2, 1fr); }
+    .tag { align-self: start; justify-self: start; margin: 8px; padding: 3px 8px; border-radius: 6px;
+           background: rgba(6, 10, 14, .72); border: 1px solid rgba(255,255,255,.14); font-size: 12px; letter-spacing: .02em; }
+    .tag b { color: #cbe6ff; font-weight: 600; }
+    .diffs { display: grid; gap: 8px; margin-top: 10px; }
+    .diff { display: grid; grid-template-columns: 150px 1fr 120px; align-items: center; gap: 10px; }
+    .diff canvas { width: 100%; height: 30px; border-radius: 4px; border: 1px solid #243040; display: block; }
+    .diff .cap { color: #9fb0c0; font-size: 12px; }
+    .diff .max { color: #cbe6ff; font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
+    table { border-collapse: collapse; width: 100%; margin: 8px 0 4px; font-size: 13px; }
+    th, td { border-bottom: 1px solid #1d2733; padding: 5px 8px; text-align: right; }
+    th:first-child, td:first-child { text-align: left; }
+    th { color: #9fb0c0; font-weight: 500; }
+    td.win { color: #7ee787; font-weight: 600; }
+    td.lose { color: #ffa198; }
+    .note { color: #9fb0c0; font-size: 12.5px; margin: 6px 0 0; }
+    .verdict { margin: 10px 0 0; padding: 10px 12px; border: 1px solid #1d2733; border-left: 3px solid #58a6ff;
+               border-radius: 6px; background: #0f1620; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <h1>MapLibre GL JS 6.21: blend modes и Oklab-шкалы</h1>
+  <p class="lede">
+    Предпросмотр на реальных шкалах портала: NDVI (<code>VegetationMapStyleHelper.NdviStops</code>) и
+    температура (<code>WeatherPalette.Temperature</code>). Рендер — настоящий MapLibre 6.21 из бандла
+    сабмодуля; фон — синтетический shaded relief, близкий к подложке <code>ne2_shaded</code>.
+    NDVI-поля — полигоны с <code>fill-opacity: 0.85</code>, как в <code>VegetationLayerBehavior</code>.
+  </p>
+
+  <h2>1. Blend modes: NDVI-поля поверх рельефа</h2>
+  <div id="blend-figure">
+    <div class="shell">
+      <div id="blend-map" class="map"></div>
+      <div class="labels g32" id="blend-labels"></div>
+    </div>
+  </div>
+  <div id="blend-metrics"></div>
+
+  <h2>2. Oklab vs sRGB: цветовые шкалы</h2>
+  <div id="oklab-figure">
+    <div class="shell">
+      <div id="oklab-map" class="map"></div>
+      <div class="labels g22" id="oklab-labels"></div>
+    </div>
+    <div class="diffs">
+      <div class="diff">
+        <div class="cap">ΔE (sRGB → Oklab), NDVI</div>
+        <canvas id="ndvi-diff" width="1000" height="30"></canvas>
+        <div class="max" id="ndvi-diff-max"></div>
+      </div>
+      <div class="diff">
+        <div class="cap">ΔE (sRGB → Oklab), температура</div>
+        <canvas id="temp-diff" width="1000" height="30"></canvas>
+        <div class="max" id="temp-diff-max"></div>
+      </div>
+    </div>
+  </div>
+  <div id="oklab-metrics"></div>
+
+  <p class="note" id="verdict"></p>
+</div>
+
+<script type="module">
+import * as maplibregl from '/_content/DP.Blazor.MapLibre/maplibre-gl/dist/maplibre-gl.mjs';
+
+maplibregl.setWorkerUrl('/_content/DP.Blazor.MapLibre/maplibre-gl/dist/maplibre-gl-worker.mjs');
+
+// --- real portal ramps ------------------------------------------------------
+// VegetationMapStyleHelper.NdviStops
+const NDVI_STOPS = [
+  [0.0, '#8c510a'], [0.2, '#d9ef8b'], [0.4, '#a6d96a'],
+  [0.6, '#66bd63'], [0.8, '#1a9850'], [1.0, '#006837'],
+];
+// WeatherPalette.Temperature
+const TEMP_STOPS = [
+  [-50, '#1e1b4b'], [-40, '#312e81'], [-30, '#4338ca'], [-20, '#1d4ed8'], [-10, '#0ea5e9'],
+  [0, '#22d3ee'], [5, '#4ade80'], [10, '#a3e635'], [15, '#facc15'], [20, '#fb923c'],
+  [25, '#f97316'], [30, '#ef4444'], [35, '#dc2626'], [40, '#991b1b'], [50, '#450a0a'],
+];
+const CLOUD_COLOR = '#8c8c8c';
+const NDVI_OPACITY = 0.85;
+
+const BOUNDS = [[-20, -10], [20, 10]];
+const CELLS_32 = [
+  [-20, 0, -6.6667, 10], [-6.6667, 0, 6.6667, 10], [6.6667, 0, 20, 10],
+  [-20, -10, -6.6667, 0], [-6.6667, -10, 6.6667, 0], [6.6667, -10, 20, 0],
+];
+const CELLS_22 = [
+  [-20, 0, 0, 10], [0, 0, 20, 10],
+  [-20, -10, 0, 0], [0, -10, 20, 0],
+];
+const BLEND_MODES = ['normal', 'multiply', 'screen', 'overlay', 'soft-light', 'luminosity'];
+
+// --- colour math ------------------------------------------------------------
+const clamp01 = (v) => Math.min(1, Math.max(0, v));
+
+function hexToRgb(hex) {
+  return [
+    parseInt(hex.slice(1, 3), 16) / 255,
+    parseInt(hex.slice(3, 5), 16) / 255,
+    parseInt(hex.slice(5, 7), 16) / 255,
+  ];
+}
+const srgbToLinear = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+const linearToSrgb = (c) => (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
+
+function rgbToOklab(rgb) {
+  const r = srgbToLinear(rgb[0]), g = srgbToLinear(rgb[1]), b = srgbToLinear(rgb[2]);
+  const l = 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b;
+  const m = 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b;
+  const s = 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b;
+  const l_ = Math.cbrt(l), m_ = Math.cbrt(m), s_ = Math.cbrt(s);
+  return [
+    0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_,
+    1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_,
+    0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_,
+  ];
+}
+
+function oklabToRgb(lab) {
+  const [L, a, b] = lab;
+  const l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+  const m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+  const s_ = L - 0.0894841775 * a - 1.2914855480 * b;
+  const l = l_ ** 3, m = m_ ** 3, s = s_ ** 3;
+  return [
+    clamp01(linearToSrgb(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s)),
+    clamp01(linearToSrgb(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s)),
+    clamp01(linearToSrgb(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s)),
+  ];
+}
+
+function rgbToLab(rgb) {
+  const r = srgbToLinear(rgb[0]), g = srgbToLinear(rgb[1]), b = srgbToLinear(rgb[2]);
+  const x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047;
+  const y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883;
+  const f = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  return [116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z))];
+}
+const deltaE = (a, b) => {
+  const la = rgbToLab(a), lb = rgbToLab(b);
+  return Math.hypot(la[0] - lb[0], la[1] - lb[1], la[2] - lb[2]);
+};
+const luminance = (rgb) => 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+const chroma = (rgb) => { const lab = rgbToLab(rgb); return Math.hypot(lab[1], lab[2]); };
+
+function interpRamp(stops, value, space) {
+  if (value <= stops[0][0]) return hexToRgb(stops[0][1]);
+  const last = stops[stops.length - 1];
+  if (value >= last[0]) return hexToRgb(last[1]);
+  let i = 0;
+  while (i < stops.length - 2 && value > stops[i + 1][0]) i++;
+  const [v0, c0] = stops[i];
+  const [v1, c1] = stops[i + 1];
+  const t = (value - v0) / (v1 - v0);
+  const a = hexToRgb(c0), b = hexToRgb(c1);
+  if (space === 'oklab') {
+    const oa = rgbToOklab(a), ob = rgbToOklab(b);
+    return oklabToRgb([oa[0] + (ob[0] - oa[0]) * t, oa[1] + (ob[1] - oa[1]) * t, oa[2] + (ob[2] - oa[2]) * t]);
+  }
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+}
+
+// --- W3C compositing --------------------------------------------------------
+function setLum([r, g, b], lum) {
+  const d = lum - (0.3 * r + 0.59 * g + 0.11 * b);
+  let out = [r + d, g + d, b + d];
+  const l = 0.3 * out[0] + 0.59 * out[1] + 0.11 * out[2];
+  const min = Math.min(...out), max = Math.max(...out);
+  if (min < 0) out = out.map((c) => l + ((c - l) * l) / (l - min));
+  if (max > 1) out = out.map((c) => l + ((c - l) * (1 - l)) / (max - l));
+  return out.map(clamp01);
+}
+
+function blendChannel(mode, cb, cs) {
+  switch (mode) {
+    case 'multiply': return cb * cs;
+    case 'screen': return cb + cs - cb * cs;
+    case 'overlay': return cb <= 0.5 ? 2 * cb * cs : 1 - 2 * (1 - cb) * (1 - cs);
+    case 'soft-light': {
+      if (cs <= 0.5) return cb - (1 - 2 * cs) * cb * (1 - cb);
+      const d = cb <= 0.25 ? ((16 * cb - 12) * cb + 4) * cb : Math.sqrt(cb);
+      return cb + (2 * cs - 1) * (d - cb);
+    }
+    case 'normal':
+    default:
+      return cs;
+  }
+}
+
+function composite(mode, backdrop, source, alpha) {
+  if (mode === 'luminosity') {
+    const blended = setLum(backdrop, luminance(source));
+    return backdrop.map((cb, i) => clamp01(alpha * blended[i] + (1 - alpha) * cb));
+  }
+  return backdrop.map((cb, i) => clamp01(alpha * blendChannel(mode, cb, source[i]) + (1 - alpha) * cb));
+}
+
+// --- deterministic terrain + fields ----------------------------------------
+function mulberry32(seed) {
+  return function () {
+    seed |= 0; seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const rand = mulberry32(20261206);
+
+function makeTerrain(width, height) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width; canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  const img = ctx.createImageData(width, height);
+
+  const heightAt = (x, y) => {
+    const a = Math.sin(x * 0.013 + 1.7) * 0.5;
+    const b = Math.sin(y * 0.021 - 0.4) * 0.35;
+    const c = Math.sin((x + y) * 0.007 + 2.1) * 0.55;
+    const d = Math.sin(x * 0.045) * Math.cos(y * 0.037) * 0.18;
+    return a + b + c + d;
+  };
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const hx = heightAt(x + 1, y) - heightAt(x - 1, y);
+      const hy = heightAt(x, y + 1) - heightAt(x, y - 1);
+      const nx = -hx * 6, ny = -hy * 6, nz = 1;
+      const len = Math.hypot(nx, ny, nz);
+      const shade = clamp01((nx * -0.55 + ny * 0.6 + nz * 0.75) / len);
+      const v = 70 + shade * 120;
+      const i = (y * width + x) * 4;
+      img.data[i] = Math.round(v * 0.88 + 18);
+      img.data[i + 1] = Math.round(v * 0.97 + 10);
+      img.data[i + 2] = Math.round(v * 0.82 + 16);
+      img.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return canvas.toDataURL('image/png');
+}
+
+let fieldId = 0;
+function makeFieldsGeoJson(cells, perCellCols = 7, perCellRows = 5) {
+  const features = [];
+  cells.forEach(([w, s, e, n], cell) => {
+    const dx = (e - w) / perCellCols;
+    const dy = (n - s) / perCellRows;
+    for (let r = 0; r < perCellRows; r++) {
+      for (let c = 0; c < perCellCols; c++) {
+        fieldId++;
+        const inset = 0.08;
+        const x0 = w + c * dx + dx * inset * rand();
+        const x1 = w + (c + 1) * dx - dx * inset * rand();
+        const y0 = s + r * dy + dy * inset * rand();
+        const y1 = s + (r + 1) * dy - dy * inset * rand();
+        const roll = rand();
+        const value = roll < 0.05 ? -2 : 0.05 + rand() * 0.9;
+        features.push({
+          type: 'Feature',
+          id: fieldId,
+          properties: { cell, value: Number(value.toFixed(3)) },
+          geometry: {
+            type: 'Polygon',
+            coordinates: [[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]],
+          },
+        });
+      }
+    }
+  });
+  return { type: 'FeatureCollection', features };
+}
+
+function makeStripGeoJson(cells, strips = 180) {
+  const features = [];
+  cells.forEach(([w, s, e, n], cell) => {
+    const dx = (e - w) / strips;
+    for (let i = 0; i < strips; i++) {
+      const x0 = w + i * dx;
+      const x1 = w + (i + 1) * dx;
+      features.push({
+        type: 'Feature',
+        properties: { cell, t: i / (strips - 1) },
+        geometry: { type: 'Polygon', coordinates: [[[x0, s], [x1, s], [x1, n], [x0, n], [x0, s]]] },
+      });
+    }
+  });
+  return { type: 'FeatureCollection', features };
+}
+
+function rampExpression(stops, input, space) {
+  const flat = stops.flatMap(([v, c]) => [v, c]);
+  return [space === 'oklab' ? 'interpolate-oklab' : 'interpolate', ['linear'], input, ...flat];
+}
+
+const fieldColor = (stops, space) => [
+  'case',
+  ['<=', ['get', 'value'], -2], CLOUD_COLOR,
+  rampExpression(stops, ['get', 'value'], space),
+];
+
+// --- maps -------------------------------------------------------------------
+async function createMap(containerId) {
+  const map = new maplibregl.Map({
+    container: containerId,
+    style: { version: 8, sources: {}, layers: [] },
+    bounds: BOUNDS,
+    fitBoundsOptions: { padding: 0, animate: false },
+    interactive: false,
+    attributionControl: false,
+    renderWorldCopies: false,
+  });
+  await new Promise((resolve) => map.once('load', resolve));
+  return map;
+}
+const idle = (map) => new Promise((resolve) => map.once('idle', resolve));
+const imageCoords = ([w, s, e, n]) => [[w, n], [e, n], [e, s], [w, s]];
+
+async function buildBlendMap(terrain) {
+  const map = await createMap('blend-map');
+
+  CELLS_32.forEach((cellRect, i) => {
+    map.addSource(`terrain-${i}`, { type: 'image', url: terrain, coordinates: imageCoords(cellRect) });
+    map.addLayer({
+      id: `terrain-${i}`, type: 'raster', source: `terrain-${i}`,
+      paint: { 'raster-opacity': 1, 'raster-fade-duration': 0 },
+    });
+  });
+
+  map.addSource('fields', { type: 'geojson', data: makeFieldsGeoJson(CELLS_32) });
+  CELLS_32.forEach((_, i) => {
+    map.addLayer({
+      id: `fields-${i}`,
+      type: 'fill',
+      source: 'fields',
+      filter: ['==', ['get', 'cell'], i],
+      paint: {
+        'fill-color': fieldColor(NDVI_STOPS, 'srgb'),
+        'fill-opacity': NDVI_OPACITY,
+        'fill-layer-blend': BLEND_MODES[i],
+      },
+    });
+  });
+
+  document.getElementById('blend-labels').innerHTML = BLEND_MODES
+    .map((mode, i) => `<div class="tag"><b>${mode}</b>${i === 0 ? ' (сейчас)' : ''}</div>`)
+    .join('');
+
+  await idle(map);
+  return map;
+}
+
+async function buildOklabMap() {
+  const map = await createMap('oklab-map');
+  map.addSource('strips', { type: 'geojson', data: makeStripGeoJson(CELLS_22) });
+
+  const cells = [
+    { cell: 0, stops: NDVI_STOPS, space: 'srgb', domain: [0, 1] },
+    { cell: 1, stops: NDVI_STOPS, space: 'oklab', domain: [0, 1] },
+    { cell: 2, stops: TEMP_STOPS, space: 'srgb', domain: [-50, 50] },
+    { cell: 3, stops: TEMP_STOPS, space: 'oklab', domain: [-50, 50] },
+  ];
+
+  cells.forEach(({ cell, stops, space, domain }) => {
+    const [v0, v1] = domain;
+    const value = ['+', v0, ['*', ['get', 't'], v1 - v0]];
+    map.addLayer({
+      id: `ramp-${cell}`,
+      type: 'fill',
+      source: 'strips',
+      filter: ['==', ['get', 'cell'], cell],
+      paint: { 'fill-color': rampExpression(stops, value, space), 'fill-antialias': false },
+    });
+  });
+
+  document.getElementById('oklab-labels').innerHTML = [
+    'NDVI — sRGB (сейчас)', 'NDVI — Oklab',
+    'Температура — sRGB (сейчас)', 'Температура — Oklab',
+  ].map((label) => `<div class="tag">${label}</div>`).join('');
+
+  await idle(map);
+  return map;
+}
+
+// --- metrics ----------------------------------------------------------------
+function rampMetrics(stops, domain, samples = 512) {
+  const [v0, v1] = domain;
+  const lin = [], ok = [];
+  for (let i = 0; i < samples; i++) {
+    const v = v0 + ((v1 - v0) * i) / (samples - 1);
+    lin.push(interpRamp(stops, v, 'srgb'));
+    ok.push(interpRamp(stops, v, 'oklab'));
+  }
+  const steps = (colors) => colors.slice(1).map((c, i) => deltaE(colors[i], c));
+  const stats = (values) => {
+    const mean = values.reduce((a, b) => a + b, 0) / values.length;
+    const variance = values.reduce((a, b) => a + (b - mean) ** 2, 0) / values.length;
+    const std = Math.sqrt(variance);
+    return { mean, std, cv: std / mean, max: Math.max(...values), min: Math.min(...values) };
+  };
+  const stepLin = stats(steps(lin));
+  const stepOk = stats(steps(ok));
+  const mid = (colors) => colors.slice(Math.floor(samples * 0.2), Math.floor(samples * 0.8));
+  const chromaMid = (colors) => mid(colors).reduce((a, c) => a + chroma(c), 0) / mid(colors).length;
+  const maxDiff = Math.max(...lin.map((c, i) => deltaE(c, ok[i])));
+  const avgDiff = lin.reduce((a, c, i) => a + deltaE(c, ok[i]), 0) / samples;
+
+  return {
+    samples,
+    srgb: { step: stepLin, chromaMid: chromaMid(lin) },
+    oklab: { step: stepOk, chromaMid: chromaMid(ok) },
+    diff: { avg: avgDiff, max: maxDiff },
+    series: { lin, ok },
+  };
+}
+
+function blendMetrics(overlayStops, terrainDataUrl, modes) {
+  const lowValue = 0.15, highValue = 0.85;
+  const low = interpRamp(overlayStops, lowValue, 'srgb');
+  const high = interpRamp(overlayStops, highValue, 'srgb');
+
+  // Sample the rendered terrain so the relief is the one the preview shows.
+  const canvas = document.createElement('canvas');
+  const img = new Image();
+  return new Promise((resolve) => {
+    img.onload = () => {
+      canvas.width = img.width; canvas.height = img.height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      const data = ctx.getImageData(0, 0, img.width, img.height).data;
+      const base = [];
+      for (let i = 0; i < data.length; i += 4 * 37) {
+        base.push([data[i] / 255, data[i + 1] / 255, data[i + 2] / 255]);
+      }
+
+      const rows = modes.map((mode) => {
+        const compositeLow = base.map((b) => composite(mode, b, low, NDVI_OPACITY));
+        const compositeHigh = base.map((b) => composite(mode, b, high, NDVI_OPACITY));
+        const lumLow = compositeLow.map(luminance);
+        const lumBase = base.map(luminance);
+        const meanLow = lumLow.reduce((a, b) => a + b, 0) / lumLow.length;
+        const meanBase = lumBase.reduce((a, b) => a + b, 0) / lumBase.length;
+        let varLow = 0, varBase = 0;
+        for (let i = 0; i < lumLow.length; i++) {
+          varLow += (lumLow[i] - meanLow) ** 2;
+          varBase += (lumBase[i] - meanBase) ** 2;
+        }
+        // Relief visibility: how much of the terrain's own luminance contrast survives in the
+        // composite (a flat opaque overlay would be 0, the untouched basemap 1).
+        const relief = Math.sqrt(varLow / lumLow.length) / Math.sqrt(varBase / lumBase.length);
+        const separation = compositeLow.reduce((a, c, i) => a + deltaE(c, compositeHigh[i]), 0) / base.length;
+        const fidelity = base.reduce((a, b, i) => a + deltaE(compositeLow[i], low), 0) / base.length;
+        return { mode, relief, separation, fidelity, meanLum: meanLow };
+      });
+      resolve(rows);
+    };
+    img.src = terrainDataUrl;
+  });
+}
+
+// --- difference strips ------------------------------------------------------
+function drawDiff(canvasId, maxId, stops, domain, samples) {
+  const canvas = document.getElementById(canvasId);
+  const ctx = canvas.getContext('2d');
+  const { width, height } = canvas;
+  const [v0, v1] = domain;
+  let max = 0;
+  const colors = [];
+  for (let x = 0; x < width; x++) {
+    const v = v0 + ((v1 - v0) * x) / (width - 1);
+    const lin = interpRamp(stops, v, 'srgb');
+    const ok = interpRamp(stops, v, 'oklab');
+    const d = deltaE(lin, ok);
+    max = Math.max(max, d);
+    colors.push(d);
+  }
+  for (let x = 0; x < width; x++) {
+    const t = max === 0 ? 0 : colors[x] / max;
+    ctx.fillStyle = `hsl(${220 - 220 * t} 90% ${28 + 30 * t}%)`;
+    ctx.fillRect(x, 0, 1, height);
+  }
+  document.getElementById(maxId).textContent = `макс ΔE ${max.toFixed(1)}`;
+}
+
+function metricsTable(title, r) {
+  const header = '<tr><th>Показатель</th><th>sRGB</th><th>Oklab</th><th>вывод</th></tr>';
+  const step = (r) => `<tr><td>шаг ΔE (CV)</td><td class="${r.srgb.step.cv <= r.oklab.step.cv ? 'win' : 'lose'}">${r.srgb.step.cv.toFixed(3)}</td><td class="${r.oklab.step.cv <= r.srgb.step.cv ? 'win' : 'lose'}">${r.oklab.step.cv.toFixed(3)}</td><td>${r.oklab.step.cv <= r.srgb.step.cv ? 'Oklab ровнее' : 'sRGB ровнее'}</td></tr>` +
+    `<tr><td>хрома в середине шкалы</td><td>${r.srgb.chromaMid.toFixed(1)}</td><td>${r.oklab.chromaMid.toFixed(1)}</td><td>${r.oklab.chromaMid >= r.srgb.chromaMid ? 'Oklab насыщеннее' : 'sRGB насыщеннее'}</td></tr>` +
+    `<tr><td>макс ΔE между шкалами</td><td colspan="2">${r.diff.max.toFixed(1)}</td><td>средняя ${r.diff.avg.toFixed(1)}</td></tr>`;
+  return `<table><caption style="caption-side:top;text-align:left;color:#9fb0c0;padding:6px 0">${title}</caption>${header}${step(r)}</table>`;
+}
+
+function blendTable(rows) {
+  const header = '<tr><th>Режим</th><th>рельеф (доля контраста)</th><th>различие классов ΔE</th><th>отклонение от чистого цвета ΔE</th><th>ср. яркость</th></tr>';
+  const rates = rows.map((r) =>
+    `<tr><td>${r.mode}${r.mode === 'normal' ? ' (сейчас)' : ''}</td><td>${(r.relief * 100).toFixed(0)}%</td><td>${r.separation.toFixed(1)}</td><td>${r.fidelity.toFixed(1)}</td><td>${r.meanLum.toFixed(2)}</td></tr>`);
+  return `<table><tr><td colspan="5" style="border:0;padding:0 0 4px;color:#9fb0c0;text-align:left">«Рельеф» — какая доля собственного контраста подложки видна под слоем (normal = 15%, поскольку непрозрачность NDVI 0.85). «Различие классов» — насколько ещё различимы плохое (NDVI 0.15) и хорошее (0.85) поле. «Отклонение» — насколько цвет ушёл от чистого NDVI.</td></tr>${header}${rates.join('')}</table>`;
+}
+
+// --- run --------------------------------------------------------------------
+async function main() {
+  const terrain = makeTerrain(900, 450);
+  const blend = await buildBlendMap(terrain);
+  const oklabMap = await buildOklabMap();
+
+  const renderedFields = blend.queryRenderedFeatures({ layers: ['fields-0'] }).length;
+  const renderedRamp = oklabMap.queryRenderedFeatures({ layers: ['ramp-1'] }).length;
+  const renderedOklabTemp = oklabMap.queryRenderedFeatures({ layers: ['ramp-3'] }).length;
+
+  const ndviRamp = rampMetrics(NDVI_STOPS, [0, 1]);
+  const tempRamp = rampMetrics(TEMP_STOPS, [-50, 50]);
+  drawDiff('ndvi-diff', 'ndvi-diff-max', NDVI_STOPS, [0, 1]);
+  drawDiff('temp-diff', 'temp-diff-max', TEMP_STOPS, [-50, 50]);
+
+  const blendRows = await blendMetrics(NDVI_STOPS, terrain, BLEND_MODES);
+
+  document.getElementById('blend-metrics').innerHTML = blendTable(blendRows);
+  document.getElementById('oklab-metrics').innerHTML =
+    metricsTable('NDVI (6 стопов)', ndviRamp) + metricsTable('Температура (15 стопов)', tempRamp);
+
+  const normal = blendRows.find((r) => r.mode === 'normal');
+  // A blend mode has to buy visible relief without giving up the layer's job (colour and
+  // class separation) and without darkening/washing the whole map.
+  const candidates = blendRows
+    .filter((r) => r.mode !== 'normal'
+      && r.separation >= normal.separation * 0.75
+      && r.fidelity <= normal.fidelity + 6
+      && Math.abs(r.meanLum - normal.meanLum) <= 0.06)
+    .sort((a, b) => b.relief - a.relief);
+  const bestBlend = candidates[0] ?? normal;
+  const oklabRicher = ndviRamp.oklab.chromaMid > ndviRamp.srgb.chromaMid && tempRamp.oklab.chromaMid > tempRamp.srgb.chromaMid;
+  const oklabSmoother = ndviRamp.oklab.step.cv < ndviRamp.srgb.step.cv && tempRamp.oklab.step.cv < tempRamp.srgb.step.cv;
+
+  document.getElementById('verdict').textContent =
+    `Oklab: ${oklabSmoother ? 'шаг шкалы ровнее' : 'шаг шкалы не ровнее'}, ` +
+    `${oklabRicher ? 'цвет в середине насыщеннее' : 'цвет в середине не насыщеннее'}; ` +
+    `максимальная разница со sRGB — ΔE ${Math.max(ndviRamp.diff.max, tempRamp.diff.max).toFixed(1)}. ` +
+    `${oklabSmoother && oklabRicher ? 'Для этих шкал Oklab выглядит лучше sRGB.' : 'Выигрыш в равномерности в пределах шума, цвета меняются слабо — менять шкалы не обязательно.'} ` +
+    `Blend: ${bestBlend.mode === 'normal'
+      ? 'ни один режим не даёт выигрыша без потери цвета/различимости — оставить normal.'
+      : `компромисс — «${bestBlend.mode}»: рельеф ${(bestBlend.relief * 100).toFixed(0)}% против ${(normal.relief * 100).toFixed(0)}% у normal, различие классов ΔE ${bestBlend.separation.toFixed(1)} против ${normal.separation.toFixed(1)}, отклонение цвета ${bestBlend.fidelity.toFixed(1)} против ${normal.fidelity.toFixed(1)}.`}`;
+
+  window.__checks = { renderedFields, renderedRamp, renderedOklabTemp };
+  window.__metrics = {
+    blend: blendRows,
+    oklab: { ndvi: { ...ndviRamp, series: undefined }, temperature: { ...tempRamp, series: undefined } },
+  };
+  window.__ready = true;
+}
+
+main().catch((error) => {
+  window.__error = String((error && error.stack) || error);
+});
+</script>
+</body>
+</html>
