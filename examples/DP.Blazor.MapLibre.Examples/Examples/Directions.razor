@@ -1,0 +1,149 @@
+@page "/examples/directions"
+
+@using DP.Blazor.MapLibre.DirectionsPlugin
+@using DP.Blazor.MapLibre.Models
+@implements IAsyncDisposable
+
+<ViewOnGitHub FilePath="examples/DP.Blazor.MapLibre.Examples/Examples/Directions.razor" />
+
+<p class="text-muted">
+    Routing directions with interactive waypoints, powered by
+    <a href="https://github.com/maplibre/maplibre-gl-directions" target="_blank" rel="noopener">maplibre-gl-directions</a>.
+    The demo uses the public OSRM server; point <code>DirectionsOptions.Api</code> at your own provider in production.
+</p>
+
+<MapLibre @ref="_map"
+          Options="_mapOptions"
+          OnLoad="OnMapLoad"
+          Class="rounded-top"
+          Height="600px" />
+
+<div class="d-flex flex-wrap align-items-center gap-3 mt-3">
+    <div class="form-check">
+        <input class="form-check-input"
+               type="checkbox"
+               id="directionsInteractive"
+               checked="@_interactive"
+               @onchange="ToggleInteractiveAsync" />
+        <label class="form-check-label" for="directionsInteractive">Click map to add waypoints</label>
+    </div>
+    <button class="btn btn-sm btn-outline-secondary" @onclick="ClearAsync">Clear route</button>
+    <button class="btn btn-sm btn-outline-secondary" @onclick="LoadDemoRouteAsync">Demo route</button>
+    <span class="text-muted small">@_status</span>
+</div>
+
+@code {
+    private static readonly LngLat[] DemoRoute =
+    [
+        new(37.6173, 55.7558),
+        new(37.6208, 55.7490),
+        new(37.6290, 55.7440),
+    ];
+
+    private MapLibre _map = new();
+    private readonly DirectionsPlugin _directions = new();
+    private Listener? _routesEndListener;
+    private bool _pendingAttach;
+    private bool _interactive = true;
+    private string _status = "No route yet.";
+
+    private readonly MapOptions _mapOptions = new()
+    {
+        Style = MapStyle.OpenStreetMap.Standard.ToStylePayload(),
+        Center = new LngLat(37.62, 55.75),
+        Zoom = 13,
+    };
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await _map.RegisterPlugin(_directions);
+
+            if (_pendingAttach)
+            {
+                await AttachAsync();
+            }
+        }
+    }
+
+    private async Task OnMapLoad(EventArgs _)
+    {
+        if (!_directions.IsInitialized)
+        {
+            _pendingAttach = true;
+            return;
+        }
+
+        await AttachAsync();
+    }
+
+    private async Task AttachAsync()
+    {
+        _pendingAttach = false;
+        await _directions.AttachAsync(new DirectionsOptions
+        {
+            RequestOptions = new Dictionary<string, string>
+            {
+                ["overview"] = "full",
+                ["steps"] = "true",
+            },
+        });
+
+        _routesEndListener = await _directions.AddEventListenerAsync<DirectionsRoutingEventArgs>(
+            DirectionsEventType.FetchRoutesEnd,
+            OnRoutesEnd);
+
+        await _directions.SetInteractiveAsync(_interactive);
+        await LoadDemoRouteAsync();
+    }
+
+    private void OnRoutesEnd(DirectionsRoutingEventArgs args)
+    {
+        var routeCount = args.Directions is { } directions
+            && directions.TryGetProperty("routes", out var routes)
+            && routes.ValueKind == System.Text.Json.JsonValueKind.Array
+                ? routes.GetArrayLength()
+                : 0;
+
+        _status = args.Directions is null
+            ? "Routing request failed."
+            : $"Routes: {routeCount}.";
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private async Task ToggleInteractiveAsync(ChangeEventArgs args)
+    {
+        _interactive = args.Value is bool enabled && enabled;
+        await _directions.SetInteractiveAsync(_interactive);
+    }
+
+    private async Task LoadDemoRouteAsync()
+    {
+        try
+        {
+            _status = "Routing...";
+            await _directions.SetWaypointsAsync(DemoRoute);
+        }
+        catch (Exception ex)
+        {
+            _status = $"Routing failed: {ex.Message}";
+        }
+    }
+
+    private async Task ClearAsync()
+    {
+        await _directions.ClearAsync();
+        _status = "Route cleared.";
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_routesEndListener is not null)
+        {
+            await _routesEndListener.DisposeAsync();
+        }
+
+        await _directions.DisposeAsync();
+    }
+}

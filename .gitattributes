@@ -7,6 +7,8 @@
 **/dist/** -text
 **/geogrid/** -text
 **/pmtiles/** -text
+**/inspect/** -text
+**/directions/** -text
 **/geojson-antimeridian-cut/** -text
 
 # Binary assets

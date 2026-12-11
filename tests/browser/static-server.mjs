@@ -17,7 +17,7 @@ const assetMounts = [
     path.join(__dirname, '..', '..', 'src', 'DP.Blazor.MapLibre', 'wwwroot'),
     path.join(__dirname, '..', '..', 'src', 'DP.Blazor.MapLibre'),
   ]],
-  ...['ComparePlugin', 'FrameratePlugin', 'GeoGridPlugin', 'MinimapPlugin', 'PmtilesPlugin', 'ProjPlugin', 'StarfieldPlugin', 'TerraDrawPlugin']
+  ...['ComparePlugin', 'DirectionsPlugin', 'FrameratePlugin', 'GeoGridPlugin', 'InspectPlugin', 'MinimapPlugin', 'NightLayerPlugin', 'PmtilesPlugin', 'ProjPlugin', 'StarfieldPlugin', 'TerraDrawPlugin']
     .map((name) => [`/_content/${name}/`, [path.join(pluginRoot, `DP.Blazor.MapLibre.${name}`, 'wwwroot')]]),
   // Reference plugin from the examples solution.
   ['/_content/MapboxGlDrawPlugin/', [path.join(__dirname, '..', '..', 'examples', 'DP.Blazor.MapLibre.Examples.MapboxGlPlugin', 'wwwroot')]],

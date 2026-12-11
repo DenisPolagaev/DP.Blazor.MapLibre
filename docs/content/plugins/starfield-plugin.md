@@ -78,6 +78,7 @@ Use **globe** projection and a dark host background so stars show around the Ear
 ## Notes
 
 - Intended for **globe** view aesthetics — stars are randomized, not an accurate sky catalogue.
+- Auto-created backdrop layers live next to the map container, so a host that renders several maps in the same parent should pass explicit `StarfieldContainerId` / `GlowContainerId` for each map.
 - Performance: stars are drawn on a **Canvas** (typed-array parallax + one paint per frame), glow SVG geometry is updated in place (no per-frame DOM rebuild), updates are **rAF-coalesced**, and the backdrop **auto-pauses** when the globe disk covers the viewport (typical mid/high zoom) so pan/zoom stay smooth.
 - Upstream glow sizing uses MapLibre transform internals; keep MapLibre GL JS current with the core package.
 - Third-party notice for the vendored script is packed as `THIRD-PARTY-NOTICES.txt`.

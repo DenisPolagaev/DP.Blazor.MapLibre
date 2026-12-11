@@ -149,7 +149,7 @@ Available when the target control is a `MaplibreValhallaControl`:
 | `GetRoutingDistanceUnitAsync` / `SetRoutingDistanceUnitAsync` | Routing distance unit. |
 | `GetTimeIsochroneCostingModelAsync` / `SetTimeIsochroneCostingModelAsync` | Time isochrone costing model. |
 | `GetDistanceIsochroneCostingModelAsync` / `SetDistanceIsochroneCostingModelAsync` | Distance isochrone costing model. |
-| `GetIsochroneContoursAsync` / `SetIsochroneContoursAsync` | Isochrone contour definitions. |
+| `GetIsochroneContoursAsync` / `SetIsochroneContoursAsync` | Isochrone contour definitions. Each `ValhallaContour` passed to the setter must set both `Time` and `Distance`; the upstream settings table renders inputs for both. |
 
 ## Library helpers
 

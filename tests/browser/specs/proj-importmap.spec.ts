@@ -34,7 +34,7 @@ const CONTENT_ROOTS: Record<string, string> = {
   '_content/ProjPlugin/': 'libs/Blazor.MapLibre/src/plugins/DP.Blazor.MapLibre.ProjPlugin/wwwroot/',
 };
 
-function findRepositoryRoot(start: string): string {
+function findRepositoryRoot(start: string): string | null {
   let directory = start;
   for (let depth = 0; depth < 12; depth++) {
     if (fs.existsSync(path.join(directory, 'DP.Geoportal.slnx'))) {
@@ -49,11 +49,17 @@ function findRepositoryRoot(start: string): string {
     directory = parent;
   }
 
-  throw new Error(`Repository root (DP.Geoportal.slnx) not found above ${start}.`);
+  return null;
 }
 
+const repositoryRoot = findRepositoryRoot(process.cwd());
+test.skip(!repositoryRoot, 'requires the DP.Geoportal repository root (standalone DP.Blazor.MapLibre checkout)');
+
 test('the portal import map is URL-like, complete and points at real files', () => {
-  const repositoryRoot = findRepositoryRoot(process.cwd());
+  if (!repositoryRoot) {
+    return;
+  }
+
   const indexPath = path.join(repositoryRoot, 'src/Web/DP.Geoportal.Web/wwwroot/index.html');
   const html = fs.readFileSync(indexPath, 'utf8');
 

@@ -5,5 +5,8 @@ minimap
 framerate
 geogrid
 starfield
+night-layer
+inspect
+directions
 proj
 mapbox-gl-draw

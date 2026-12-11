@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+    <PropertyGroup>
+        <TargetFrameworks>net8.0;net9.0;net10.0;net11.0</TargetFrameworks>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <PackageId>DP.Blazor.MapLibre.InspectPlugin</PackageId>
+        <Description>Vector source inspect control plugin for DP.Blazor.MapLibre.</Description>
+        <StaticWebAssetBasePath>_content/InspectPlugin</StaticWebAssetBasePath>
+        <RootNamespace>DP.Blazor.MapLibre.InspectPlugin</RootNamespace>
+        <IsPackable>true</IsPackable>
+        <PackageTags>Blazor;MapLibre;Inspect;Debug;Plugin</PackageTags>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <EmbeddedResource Include="wwwroot\**\*" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\..\DP.Blazor.MapLibre\DP.Blazor.MapLibre.csproj" />
+    </ItemGroup>
+
+    <PropertyGroup>
+        <PackageReadmeFile>README.md</PackageReadmeFile>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <None Include="README.md" Pack="true" PackagePath="\" />
+        <None Include="THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="\" />
+    </ItemGroup>
+
+</Project>

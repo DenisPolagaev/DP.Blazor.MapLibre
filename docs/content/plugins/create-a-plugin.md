@@ -154,4 +154,8 @@ The repository includes plugin projects you can use as starting points:
 - [Minimap plugin](./minimap-plugin.md) вЂ” overview minimap control ([mapboxgl-minimap](https://github.com/aesqe/mapboxgl-minimap))
 - [Frame rate plugin](./framerate-plugin.md) вЂ” rendering performance overlay ([mapbox-gl-framerate](https://github.com/mapbox/mapbox-gl-framerate))
 - [Geo grid plugin](./geogrid-plugin.md) вЂ” geographic graticule with labels ([geogrid-maplibre-gl](https://github.com/falseinput/geogrid-maplibre-gl))
+- [Starfield plugin](./starfield-plugin.md) вЂ” starfield and globe glow backdrop
+- [Night layer plugin](./night-layer-plugin.md) вЂ” day/night terminator overlay built on a GeoJSON fill
+- [Inspect plugin](./inspect-plugin.md) вЂ” vector source and feature inspector
+- [Directions plugin](./directions-plugin.md) вЂ” routing directions with interactive waypoints
 - [Mapbox GL Draw plugin](./mapbox-gl-draw-plugin.md) вЂ” reference plugin in the examples solution

@@ -15,6 +15,12 @@
   href: geogrid-plugin.md
 - name: Starfield plugin
   href: starfield-plugin.md
+- name: Night layer plugin
+  href: night-layer-plugin.md
+- name: Inspect plugin
+  href: inspect-plugin.md
+- name: Directions plugin
+  href: directions-plugin.md
 - name: Projection plugin
   href: proj-plugin.md
 - name: Mapbox GL Draw plugin

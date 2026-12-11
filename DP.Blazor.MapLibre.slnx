@@ -22,7 +22,10 @@
   <Folder Name="/src/plugins/">
     <Project Path="src\plugins\DP.Blazor.MapLibre.TerraDrawPlugin\DP.Blazor.MapLibre.TerraDrawPlugin.csproj" Type="Classic C#" />
     <Project Path="src\plugins\DP.Blazor.MapLibre.ComparePlugin\DP.Blazor.MapLibre.ComparePlugin.csproj" Type="Classic C#" />
+    <Project Path="src\plugins\DP.Blazor.MapLibre.DirectionsPlugin\DP.Blazor.MapLibre.DirectionsPlugin.csproj" Type="Classic C#" />
+    <Project Path="src\plugins\DP.Blazor.MapLibre.InspectPlugin\DP.Blazor.MapLibre.InspectPlugin.csproj" Type="Classic C#" />
     <Project Path="src\plugins\DP.Blazor.MapLibre.MinimapPlugin\DP.Blazor.MapLibre.MinimapPlugin.csproj" Type="Classic C#" />
+    <Project Path="src\plugins\DP.Blazor.MapLibre.NightLayerPlugin\DP.Blazor.MapLibre.NightLayerPlugin.csproj" Type="Classic C#" />
     <Project Path="src\plugins\DP.Blazor.MapLibre.FrameratePlugin\DP.Blazor.MapLibre.FrameratePlugin.csproj" Type="Classic C#" />
     <Project Path="src\plugins\DP.Blazor.MapLibre.GeoGridPlugin\DP.Blazor.MapLibre.GeoGridPlugin.csproj" Type="Classic C#" />
     <Project Path="src\plugins\DP.Blazor.MapLibre.PmtilesPlugin\DP.Blazor.MapLibre.PmtilesPlugin.csproj" Type="Classic C#" />

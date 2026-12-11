@@ -47,8 +47,33 @@ public sealed partial class TerraDrawPlugin
     public async ValueTask<ValhallaContour[]> GetIsochroneContoursAsync(string? controlId = null) =>
         await CallAsync<ValhallaContour[]>("getIsochroneContours", controlId);
 
+    /// <summary>
+    /// Replaces the isochrone contours. Each contour must set both <see cref="ValhallaContour.Time"/>
+    /// and <see cref="ValhallaContour.Distance"/>: the upstream settings table renders an input for
+    /// both values and throws when either is missing.
+    /// </summary>
     public async ValueTask SetIsochroneContoursAsync(
         IEnumerable<ValhallaContour> contours,
-        string? controlId = null) =>
-        await CallVoidAsync("setIsochroneContours", contours.ToArray(), controlId);
+        string? controlId = null)
+    {
+        ArgumentNullException.ThrowIfNull(contours);
+
+        var items = contours.ToArray();
+        for (var index = 0; index < items.Length; index++)
+        {
+            if (items[index] is null)
+            {
+                throw new ArgumentException($"Isochrone contour {index} is null.", nameof(contours));
+            }
+
+            if (items[index].Time is null || items[index].Distance is null)
+            {
+                throw new ArgumentException(
+                    $"Isochrone contour {index} must set both Time and Distance; the Valhalla control UI reads both.",
+                    nameof(contours));
+            }
+        }
+
+        await CallVoidAsync("setIsochroneContours", items, controlId);
+    }
 }

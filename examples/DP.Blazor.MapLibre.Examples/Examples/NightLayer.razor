@@ -1,0 +1,124 @@
+@page "/examples/night-layer"
+
+@using DP.Blazor.MapLibre.NightLayerPlugin
+@using DP.Blazor.MapLibre.Models
+@using DP.Blazor.MapLibre.Models.Style
+@implements IAsyncDisposable
+
+<ViewOnGitHub FilePath="examples/DP.Blazor.MapLibre.Examples/Examples/NightLayer.razor" />
+
+<p class="text-muted">
+    Day/night terminator drawn with a MapLibre GeoJSON fill layer. No external JavaScript library,
+    no atmosphere LUT and no additional downloads.
+</p>
+
+<MapLibre @ref="_map"
+          Options="_mapOptions"
+          OnLoad="OnMapLoad"
+          Class="rounded-top"
+          Height="600px" />
+
+<div class="d-flex flex-wrap align-items-center gap-3 mt-3">
+    <div class="d-flex align-items-center gap-2" style="min-width: 280px;">
+        <label class="form-check-label" for="nightOpacity">Opacity</label>
+        <input class="form-range"
+               type="range"
+               id="nightOpacity"
+               min="0"
+               max="1"
+               step="0.05"
+               value="@_opacity"
+               @oninput="ChangeOpacityAsync" />
+        <span class="text-muted small">@_opacity.ToString("0.00")</span>
+    </div>
+    <div class="form-check">
+        <input class="form-check-input"
+               type="checkbox"
+               id="nightFixedDate"
+               checked="@_fixedDate"
+               @onchange="ToggleFixedDateAsync" />
+        <label class="form-check-label" for="nightFixedDate">Fix date (northern midsummer midnight)</label>
+    </div>
+    <span class="text-muted small">@_status</span>
+</div>
+
+@code {
+    private static readonly DateTimeOffset MidsummerNight = new(2024, 6, 21, 0, 0, 0, TimeSpan.Zero);
+
+    private MapLibre _map = new();
+    private readonly NightLayerPlugin _nightLayer = new();
+    private bool _pendingAttach;
+    private bool _fixedDate;
+    private double _opacity = 0.6;
+    private string _status = string.Empty;
+
+    private readonly MapOptions _mapOptions = new()
+    {
+        Style = ExampleMapStyles.GlobeSatellite,
+        Center = new LngLat(20, 30),
+        Zoom = 1.2,
+    };
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await _map.RegisterPlugin(_nightLayer);
+
+            if (_pendingAttach)
+            {
+                await AttachAsync();
+            }
+        }
+    }
+
+    private async Task OnMapLoad(EventArgs _)
+    {
+        if (!_nightLayer.IsInitialized)
+        {
+            _pendingAttach = true;
+            return;
+        }
+
+        await AttachAsync();
+    }
+
+    private async Task AttachAsync()
+    {
+        _pendingAttach = false;
+        await _map.SetProjection(new ProjectionSpecification { Type = "globe" });
+        await _nightLayer.AttachAsync(new NightLayerOptions
+        {
+            Opacity = _opacity,
+            Color = "#0b1020",
+            UpdateInterval = 60000,
+        });
+
+        await UpdateStatusAsync();
+    }
+
+    private async Task ToggleFixedDateAsync(ChangeEventArgs args)
+    {
+        _fixedDate = args.Value is bool enabled && enabled;
+        await _nightLayer.SetDateAsync(_fixedDate ? MidsummerNight : null);
+        await UpdateStatusAsync();
+    }
+
+    private async Task ChangeOpacityAsync(ChangeEventArgs args)
+    {
+        if (double.TryParse(args.Value?.ToString(), System.Globalization.CultureInfo.InvariantCulture, out var opacity))
+        {
+            _opacity = opacity;
+            await _nightLayer.SetOpacityAsync(opacity);
+        }
+    }
+
+    private async Task UpdateStatusAsync()
+    {
+        var subsolar = await _nightLayer.GetSubsolarPointAsync(_fixedDate ? MidsummerNight : null);
+        _status = $"Subsolar point: {subsolar.Longitude:0.0}°, {subsolar.Latitude:0.0}°";
+        StateHasChanged();
+    }
+
+    public async ValueTask DisposeAsync() => await _nightLayer.DisposeAsync();
+}

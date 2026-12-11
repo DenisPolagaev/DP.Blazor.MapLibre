@@ -6,6 +6,9 @@ minimap-plugin
 framerate-plugin
 geogrid-plugin
 starfield-plugin
+night-layer-plugin
+inspect-plugin
+directions-plugin
 proj-plugin
 mapbox-gl-draw-plugin
 examples

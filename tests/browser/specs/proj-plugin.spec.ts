@@ -376,4 +376,55 @@ test.describe('ProjPlugin', () => {
     expect(result.reencodedBytes).toBeGreaterThan(100);
     expect(result.reencodedLayers).toEqual(['weather_grid_hourly']);
   });
+
+  test('getVendorManifest returns the vendored manifest', async ({ page }) => {
+    await openHarness(page);
+
+    const result = await page.evaluate(async () => {
+      const plugin = (window as any).__proj;
+      const manifest = await plugin.getVendorManifest();
+      return {
+        isObject: Boolean(manifest) && typeof manifest === 'object',
+        keys: manifest ? Object.keys(manifest).length : 0,
+      };
+    });
+
+    expect(result.isObject).toBe(true);
+    expect(result.keys).toBeGreaterThan(0);
+  });
+
+  test('releaseTransformer, detach and dispose are idempotent', async ({ page }) => {
+    await openHarness(page);
+
+    const result = await page.evaluate(async () => {
+      const plugin = (window as any).__proj;
+      const map = (window as any).__map;
+
+      const r = await plugin.reprojectStyle({
+        style: { version: 8, sources: {}, layers: [] },
+        crs: 'ESRI:54030',
+      });
+
+      plugin.releaseTransformer(r.transformerId);
+      plugin.releaseTransformer(r.transformerId);
+
+      const capture = (action: () => void) => {
+        try {
+          action();
+          return 'ok';
+        } catch (error) {
+          return String(error);
+        }
+      };
+
+      return {
+        first: capture(() => plugin.detach(map)),
+        second: capture(() => plugin.detach(map)),
+        third: capture(() => plugin.dispose(map)),
+        fourth: capture(() => plugin.dispose(map)),
+      };
+    });
+
+    expect(result).toEqual({ first: 'ok', second: 'ok', third: 'ok', fourth: 'ok' });
+  });
 });

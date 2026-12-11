@@ -1,0 +1,112 @@
+@page "/examples/inspect"
+
+@using DP.Blazor.MapLibre.InspectPlugin
+@using DP.Blazor.MapLibre.Models
+@implements IAsyncDisposable
+
+<ViewOnGitHub FilePath="examples/DP.Blazor.MapLibre.Examples/Examples/Inspect.razor" />
+
+<p class="text-muted">
+    Inspect vector sources and feature properties, powered by
+    <a href="https://github.com/geoql/maplibre-gl-inspect" target="_blank" rel="noopener">maplibre-gl-inspect</a>.
+</p>
+
+<MapLibre @ref="_map"
+          Options="_mapOptions"
+          OnLoad="OnMapLoad"
+          Class="rounded-top"
+          Height="600px" />
+
+<div class="d-flex flex-wrap align-items-center gap-3 mt-3">
+    <div class="d-flex align-items-center gap-2">
+        <label class="form-check-label" for="inspectTheme">Theme</label>
+        <select class="form-select form-select-sm w-auto"
+                id="inspectTheme"
+                value="@_theme"
+                @onchange="ChangeThemeAsync">
+            @foreach (var theme in Enum.GetValues<InspectTheme>())
+            {
+                <option value="@theme" selected="@(theme == _theme)">@theme</option>
+            }
+        </select>
+    </div>
+    <span class="text-muted small">Inspect mode: @(_inspectMode ? "on" : "off")</span>
+</div>
+
+@code {
+    private MapLibre _map = new();
+    private readonly InspectPlugin _inspect = new();
+    private Listener? _toggleListener;
+    private bool _pendingAdd;
+    private bool _inspectMode;
+    private InspectTheme _theme = InspectTheme.system;
+
+    private readonly MapOptions _mapOptions = new()
+    {
+        Style = MapStyle.OpenFreeMap.Liberty.ToStylePayload(),
+        Center = new LngLat(37.62, 55.75),
+        Zoom = 6,
+    };
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await _map.RegisterPlugin(_inspect);
+
+            if (_pendingAdd)
+            {
+                await AddControlAsync();
+            }
+        }
+    }
+
+    private async Task OnMapLoad(EventArgs _)
+    {
+        if (!_inspect.IsInitialized)
+        {
+            _pendingAdd = true;
+            return;
+        }
+
+        await AddControlAsync();
+    }
+
+    private async Task AddControlAsync()
+    {
+        _pendingAdd = false;
+        await _inspect.AddControlAsync(new InspectOptions
+        {
+            ShowInspectMap = true,
+            ShowInspectButton = true,
+            Theme = _theme,
+        });
+
+        _toggleListener = await _inspect.AddToggleListenerAsync(OnToggle);
+    }
+
+    private void OnToggle(InspectToggleEventArgs args)
+    {
+        _inspectMode = args.ShowInspectMap;
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private async Task ChangeThemeAsync(ChangeEventArgs args)
+    {
+        if (Enum.TryParse<InspectTheme>(args.Value?.ToString(), ignoreCase: true, out var theme))
+        {
+            _theme = theme;
+            await _inspect.SetThemeAsync(theme);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_toggleListener is not null)
+        {
+            await _toggleListener.DisposeAsync();
+        }
+
+        await _inspect.DisposeAsync();
+    }
+}

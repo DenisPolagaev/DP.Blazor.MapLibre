@@ -28,9 +28,12 @@
       globalThis.__core = core;
       globalThis.__plugins = {
         compare: await import('/_content/MapComparePlugin/ComparePlugin.js'),
+        directions: await import('/_content/DirectionsPlugin/DirectionsPlugin.js'),
         framerate: await import('/_content/FrameratePlugin/FrameratePlugin.js'),
         geogrid: await import('/_content/GeoGridPlugin/GeoGridPlugin.js'),
+        inspect: await import('/_content/InspectPlugin/InspectPlugin.js'),
         minimap: await import('/_content/MinimapPlugin/MinimapPlugin.js'),
+        nightlayer: await import('/_content/NightLayerPlugin/NightLayerPlugin.js'),
         pmtiles: await import('/_content/PmtilesPlugin/PmtilesPlugin.js'),
         starfield: await import('/_content/StarfieldPlugin/StarfieldPlugin.js'),
         terradraw: await import('/_content/TerraDrawPlugin/TerraDrawPlugin.js'),

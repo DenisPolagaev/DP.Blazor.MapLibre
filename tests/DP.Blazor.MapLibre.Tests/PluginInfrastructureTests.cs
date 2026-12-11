@@ -2,7 +2,10 @@ using System.Reflection;
 using System.Text.Json.Nodes;
 using System.Text.Json;
 using DP.Blazor.MapLibre;
+using DP.Blazor.MapLibre.DirectionsPlugin;
 using DP.Blazor.MapLibre.GeoGridPlugin;
+using DP.Blazor.MapLibre.InspectPlugin;
+using DP.Blazor.MapLibre.NightLayerPlugin;
 using DP.Blazor.MapLibre.ProjPlugin;
 using DP.Blazor.MapLibre.StarfieldPlugin;
 using DP.Blazor.MapLibre.TerraDrawPlugin;
@@ -599,6 +602,36 @@ public class PluginPreInitializeGuardTests
     }
 
     [Fact]
+    public async Task NightLayer_Attach_Before_Initialize_Throws()
+    {
+        var plugin = new NightLayerPlugin.NightLayerPlugin();
+
+        var error = await CaptureAsync(() => plugin.AttachAsync().AsTask());
+
+        error.Should().BeOfType<InvalidOperationException>();
+    }
+
+    [Fact]
+    public async Task Inspect_AddControl_Before_Initialize_Throws()
+    {
+        var plugin = new InspectPlugin.InspectPlugin();
+
+        var error = await CaptureAsync(() => plugin.AddControlAsync().AsTask());
+
+        error.Should().BeOfType<InvalidOperationException>();
+    }
+
+    [Fact]
+    public async Task Directions_Attach_Before_Initialize_Throws()
+    {
+        var plugin = new DirectionsPlugin.DirectionsPlugin();
+
+        var error = await CaptureAsync(() => plugin.AttachAsync().AsTask());
+
+        error.Should().BeOfType<InvalidOperationException>();
+    }
+
+    [Fact]
     public void Every_Plugin_Type_Is_Covered_By_Conformance_Tests()
     {
         // Guards the reflection-driven conformance suite: all plugin assemblies must stay referenced.
@@ -606,9 +639,12 @@ public class PluginPreInitializeGuardTests
         var assemblies = new[]
         {
             typeof(DP.Blazor.MapLibre.ComparePlugin.ComparePlugin).Assembly,
+            typeof(DP.Blazor.MapLibre.DirectionsPlugin.DirectionsPlugin).Assembly,
             typeof(DP.Blazor.MapLibre.FrameratePlugin.FrameratePlugin).Assembly,
             typeof(DP.Blazor.MapLibre.GeoGridPlugin.GeoGridPlugin).Assembly,
+            typeof(DP.Blazor.MapLibre.InspectPlugin.InspectPlugin).Assembly,
             typeof(DP.Blazor.MapLibre.MinimapPlugin.MinimapPlugin).Assembly,
+            typeof(DP.Blazor.MapLibre.NightLayerPlugin.NightLayerPlugin).Assembly,
             typeof(DP.Blazor.MapLibre.PmtilesPlugin.PmtilesPlugin).Assembly,
             typeof(DP.Blazor.MapLibre.ProjPlugin.ProjPlugin).Assembly,
             typeof(DP.Blazor.MapLibre.StarfieldPlugin.StarfieldPlugin).Assembly,
@@ -617,6 +653,6 @@ public class PluginPreInitializeGuardTests
 
         assemblies.SelectMany(a => a.GetTypes())
             .Where(t => t is { IsClass: true, IsAbstract: false } && pluginBase.IsAssignableFrom(t))
-            .Should().HaveCount(8);
+            .Should().HaveCount(11);
     }
 }

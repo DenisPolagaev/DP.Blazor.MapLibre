@@ -39,6 +39,9 @@ dotnet add package DP.Blazor.MapLibre.GeoGridPlugin
 dotnet add package DP.Blazor.MapLibre.StarfieldPlugin
 dotnet add package DP.Blazor.MapLibre.PmtilesPlugin
 dotnet add package DP.Blazor.MapLibre.ProjPlugin
+dotnet add package DP.Blazor.MapLibre.NightLayerPlugin
+dotnet add package DP.Blazor.MapLibre.InspectPlugin
+dotnet add package DP.Blazor.MapLibre.DirectionsPlugin
 ```
 
 Add MapLibre CSS in your app:

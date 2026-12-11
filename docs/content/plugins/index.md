@@ -20,6 +20,9 @@ For architecture context, see [Key concepts — Plugin system](../getting-starte
 | [Frame rate](./framerate-plugin.md) | `DP.Blazor.MapLibre.FrameratePlugin` | Live FPS overlay while the map moves ([mapbox-gl-framerate](https://github.com/mapbox/mapbox-gl-framerate)) |
 | [Geo grid](./geogrid-plugin.md) | `DP.Blazor.MapLibre.GeoGridPlugin` | Geographic graticule with coordinate labels ([geogrid-maplibre-gl](https://github.com/falseinput/geogrid-maplibre-gl)) |
 | [Starfield](./starfield-plugin.md) | `DP.Blazor.MapLibre.StarfieldPlugin` | SVG starfield and globe glow ([maplibre-gl-starfield](https://github.com/markmclaren/maplibre-gl-starfield)) |
+| [Night layer](./night-layer-plugin.md) | `DP.Blazor.MapLibre.NightLayerPlugin` | Day/night terminator overlay with a built-in GeoJSON fill (no external JS) |
+| [Inspect](./inspect-plugin.md) | `DP.Blazor.MapLibre.InspectPlugin` | Inspect vector sources and feature properties ([maplibre-gl-inspect](https://github.com/geoql/maplibre-gl-inspect)) |
+| [Directions](./directions-plugin.md) | `DP.Blazor.MapLibre.DirectionsPlugin` | Routing directions with interactive waypoints ([maplibre-gl-directions](https://github.com/maplibre/maplibre-gl-directions)) |
 | [Projection](./proj-plugin.md) | `DP.Blazor.MapLibre.ProjPlugin` | Any CRS / projection via [proj-wasm](https://www.npmjs.com/package/proj-wasm) and PROJ 9 WebAssembly |
 | [Mapbox GL Draw](./mapbox-gl-draw-plugin.md) | `DP.Blazor.MapLibre.Examples.MapboxGlPlugin` | Reference plugin using [Mapbox GL Draw](https://github.com/mapbox/mapbox-gl-draw) (examples project) |
 

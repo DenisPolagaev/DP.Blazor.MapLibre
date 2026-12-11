@@ -164,4 +164,136 @@ test.describe('plugin modules (real MapLibre bundle)', () => {
     expect(outcome.type).toBe('draw');
     expect(outcome.afterRemove).toHaveLength(0);
   });
+
+  test('nightlayer draws a GeoJSON terminator from the built-in layer API', async ({ page }) => {
+    const outcome = await page.evaluate(async () => {
+      const plugin = (window as any).__plugins.nightlayer;
+      const map = (window as any).__map;
+      await plugin.initialize(map);
+
+      plugin.attach(map, { opacity: 0.25, date: '2024-06-21T12:00:00Z', color: '#101820' });
+      const added = Boolean(map.getLayer('nightlayer'));
+      const source = map.getSource('nightlayer');
+      const ring = source.serialize().data.geometry.coordinates[0];
+      const inside = (lng, lat, coordinates) => {
+        let contains = false;
+        for (let i = 0, j = coordinates.length - 1; i < coordinates.length; j = i++) {
+          const [xi, yi] = coordinates[i];
+          const [xj, yj] = coordinates[j];
+          const intersects = ((yi > lat) !== (yj > lat))
+            && (lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi);
+          if (intersects) {
+            contains = !contains;
+          }
+        }
+
+        return contains;
+      };
+      const june = { night: inside(179, -60, ring), day: inside(0, -60, ring) };
+
+      plugin.setDate(map, '2024-03-20T12:00:00Z');
+      const equinoxRing = map.getSource('nightlayer').serialize().data.geometry.coordinates[0];
+      const equinox = { night: inside(100, 0, equinoxRing), day: inside(0, 0, equinoxRing) };
+      const paint = {
+        opacity: map.getPaintProperty('nightlayer', 'fill-opacity'),
+        color: map.getPaintProperty('nightlayer', 'fill-color'),
+      };
+
+      const subsolar = plugin.getSubsolarPointForDate(map, '2024-06-21T12:00:00Z');
+      plugin.setOpacity(map, 0.4);
+      plugin.setColor(map, '#202830');
+      const updated = {
+        opacity: map.getPaintProperty('nightlayer', 'fill-opacity'),
+        color: map.getPaintProperty('nightlayer', 'fill-color'),
+      };
+
+      plugin.detach(map);
+      const removed = Boolean(map.getLayer('nightlayer'));
+      const sourceRemoved = Boolean(map.getSource('nightlayer'));
+      plugin.dispose(map);
+
+      return { added, removed, sourceRemoved, paint, updated, ringLength: ring.length, subsolar, june, equinox };
+    });
+
+    expect(outcome.added).toBe(true);
+    expect(outcome.removed).toBe(false);
+    expect(outcome.sourceRemoved).toBe(false);
+    expect(outcome.ringLength).toBeGreaterThan(180);
+    expect(outcome.june).toEqual({ night: true, day: false });
+    expect(outcome.equinox).toEqual({ night: true, day: false });
+    expect(outcome.paint.opacity).toBeCloseTo(0.25, 5);
+    expect(outcome.paint.color).toBe('#101820');
+    expect(outcome.updated.opacity).toBeCloseTo(0.4, 5);
+    expect(outcome.updated.color).toBe('#202830');
+    expect(outcome.subsolar.lat).toBeCloseTo(23.4, 0);
+  });
+
+  test('inspect adds its control, switches themes and removes it', async ({ page }) => {
+    const outcome = await page.evaluate(async () => {
+      const plugin = (window as any).__plugins.inspect;
+      const map = (window as any).__map;
+      await plugin.initialize();
+
+      plugin.addControl(map, { showInspectMap: true, theme: 'dark' }, 'top-right');
+      const added = document.querySelectorAll('.maplibregl-ctrl-inspect').length;
+      const theme = plugin.getTheme(map);
+
+      plugin.setTheme(map, 'light');
+      const switched = plugin.getTheme(map);
+      plugin.toggleInspector(map);
+      plugin.render(map);
+
+      plugin.removeControl(map);
+      const removed = document.querySelectorAll('.maplibregl-ctrl-inspect').length;
+      plugin.dispose(map);
+
+      return { added, removed, theme, switched };
+    });
+
+    expect(outcome.added).toBeGreaterThan(0);
+    expect(outcome.removed).toBe(0);
+    expect(outcome.theme).toBe('dark');
+    expect(outcome.switched).toBe('light');
+  });
+
+  test('directions attaches, manages waypoints and listener ids, and detaches', async ({ page }) => {
+    const outcome = await page.evaluate(async () => {
+      const plugin = (window as any).__plugins.directions;
+      const map = (window as any).__map;
+      await plugin.initialize(map);
+
+      // No routing request is made by attach; the demo endpoint is never contacted by this spec.
+      plugin.attach(map, { api: 'http://127.0.0.1:9/route/v1', profile: 'driving' });
+      const attachedSource = Boolean(map.getSource('maplibre-gl-directions'));
+      const interactiveBefore = plugin.getInteractive(map);
+      plugin.setInteractive(map, true);
+      const interactiveAfter = plugin.getInteractive(map);
+      const waypoints = plugin.getWaypoints(map);
+
+      plugin.addLoadingIndicator(map, 'top-left');
+      const listenerId = plugin.onEvent(map, 'fetchroutesstart', { invokeMethodAsync: async () => {} });
+      plugin.offListener(listenerId);
+
+      plugin.clear(map);
+      plugin.detach(map);
+      const afterDetach = Boolean(map.getSource('maplibre-gl-directions'));
+      plugin.dispose(map);
+
+      return {
+        attachedSource,
+        interactiveBefore,
+        interactiveAfter,
+        waypoints,
+        listenerId: typeof listenerId,
+        afterDetach,
+      };
+    });
+
+    expect(outcome.attachedSource).toBe(true);
+    expect(outcome.interactiveBefore).toBe(false);
+    expect(outcome.interactiveAfter).toBe(true);
+    expect(outcome.waypoints).toEqual([]);
+    expect(outcome.listenerId).toBe('string');
+    expect(outcome.afterDetach).toBe(false);
+  });
 });

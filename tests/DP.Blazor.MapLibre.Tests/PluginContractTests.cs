@@ -1,11 +1,14 @@
 using System.Text.Json;
 using DP.Blazor.MapLibre;
 using DP.Blazor.MapLibre.ComparePlugin;
+using DP.Blazor.MapLibre.DirectionsPlugin;
 using DP.Blazor.MapLibre.FrameratePlugin;
 using DP.Blazor.MapLibre.GeoGridPlugin;
+using DP.Blazor.MapLibre.InspectPlugin;
 using DP.Blazor.MapLibre.MinimapPlugin;
 using DP.Blazor.MapLibre.Models;
 using DP.Blazor.MapLibre.Models.Control;
+using DP.Blazor.MapLibre.NightLayerPlugin;
 using DP.Blazor.MapLibre.PmtilesPlugin;
 using DP.Blazor.MapLibre.ProjPlugin;
 using DP.Blazor.MapLibre.StarfieldPlugin;
@@ -156,6 +159,24 @@ public class PluginContractTests
     }
 
     [Fact]
+    public async Task TerraDraw_Isochrone_Contours_Require_Time_And_Distance()
+    {
+        var (runtime, map) = CreateEnvironment();
+        var plugin = new TerraDrawPlugin.TerraDrawPlugin();
+        await plugin.InitializeAsync(map, runtime);
+
+        var missingTime = async () => await plugin.SetIsochroneContoursAsync(
+            [new ValhallaContour { Distance = 1 }]);
+        var missingDistance = async () => await plugin.SetIsochroneContoursAsync(
+            [new ValhallaContour { Time = 5 }]);
+
+        await missingTime.Should().ThrowAsync<ArgumentException>()
+            .WithMessage("*both Time and Distance*");
+        await missingDistance.Should().ThrowAsync<ArgumentException>()
+            .WithMessage("*both Time and Distance*");
+    }
+
+    [Fact]
     public async Task Compare_Creates_The_Slider_And_Removes_It()
     {
         var (runtime, map) = CreateEnvironment();
@@ -262,6 +283,118 @@ public class PluginContractTests
 
         importMap["imports"].Should().NotBeNull();
     }
+
+    [Fact]
+    public async Task NightLayer_Attach_Sends_Options_And_Members_Use_The_Map()
+    {
+        var (runtime, map) = CreateEnvironment();
+        var plugin = new NightLayerPlugin.NightLayerPlugin();
+        await plugin.InitializeAsync(map, runtime);
+        var options = new NightLayerOptions { Opacity = 0.5 };
+
+        await plugin.AttachAsync(options);
+        await plugin.SetOpacityAsync(0.25);
+        await plugin.SetDateAsync(null);
+        await plugin.SetColorAsync("#102030");
+        await plugin.SetUpdateIntervalAsync(30000);
+        await plugin.RefreshAsync();
+
+        var module = runtime.ModuleFor("./_content/NightLayerPlugin/NightLayerPlugin.js");
+        ArgsOf(module, "attach")[0].Should().BeSameAs(map);
+        ArgsOf(module, "attach")[1].Should().BeSameAs(options);
+        ArgsOf(module, "setOpacity")[0].Should().BeSameAs(map);
+        ArgsOf(module, "setOpacity")[1].Should().Be(0.25);
+        ArgsOf(module, "setDate")[1].Should().BeNull();
+        ArgsOf(module, "setColor")[1].Should().Be("#102030");
+        ArgsOf(module, "setUpdateInterval")[1].Should().Be(30000);
+        ArgsOf(module, "refresh")[0].Should().BeSameAs(map);
+
+        await plugin.DetachAsync();
+        ArgsOf(module, "detach")[0].Should().BeSameAs(map);
+        plugin.IsAttached.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Inspect_Adds_And_Removes_The_Control()
+    {
+        var (runtime, map) = CreateEnvironment();
+        var plugin = new InspectPlugin.InspectPlugin();
+        await plugin.InitializeAsync(map, runtime);
+        var options = new InspectOptions { Theme = InspectTheme.dark };
+
+        await plugin.AddControlAsync(options);
+        await plugin.SetThemeAsync(InspectTheme.light);
+        await plugin.RemoveControlAsync();
+
+        var module = runtime.ModuleFor("./_content/InspectPlugin/InspectPlugin.js");
+        ArgsOf(module, "addControl")[0].Should().BeSameAs(map);
+        ArgsOf(module, "addControl")[1].Should().BeSameAs(options);
+        ArgsOf(module, "addControl")[2].Should().Be("top-right");
+        ArgsOf(module, "setTheme")[1].Should().Be(InspectTheme.light);
+        ArgsOf(module, "removeControl")[0].Should().BeSameAs(map);
+        plugin.IsAttached.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Inspect_Toggle_Listener_Subscribes_And_Unsubscribes()
+    {
+        var (runtime, map) = CreateEnvironment();
+        var plugin = new InspectPlugin.InspectPlugin();
+        await plugin.InitializeAsync(map, runtime);
+        var module = runtime.ModuleFor("./_content/InspectPlugin/InspectPlugin.js");
+        module.Results["onToggle"] = "listener-1";
+        await plugin.AddControlAsync();
+
+        var listener = await plugin.AddToggleListenerAsync(_ => { });
+        await listener.DisposeAsync();
+
+        ArgsOf(module, "onToggle")[0].Should().BeSameAs(map);
+        ArgsOf(module, "offListener").Should().Equal("listener-1");
+    }
+
+    [Fact]
+    public async Task Directions_Attach_And_Waypoints_Use_The_Map()
+    {
+        var (runtime, map) = CreateEnvironment();
+        var plugin = new DirectionsPlugin.DirectionsPlugin();
+        await plugin.InitializeAsync(map, runtime);
+        var options = new DirectionsOptions { Profile = "walking" };
+        var waypoints = new[] { new LngLat(37.6, 55.7), new LngLat(37.7, 55.8) };
+
+        await plugin.AttachAsync(options);
+        await plugin.SetWaypointsAsync(waypoints);
+        await plugin.SetInteractiveAsync(true);
+
+        var module = runtime.ModuleFor("./_content/DirectionsPlugin/DirectionsPlugin.js");
+        ArgsOf(module, "attach")[0].Should().BeSameAs(map);
+        ArgsOf(module, "attach")[1].Should().BeSameAs(options);
+        ArgsOf(module, "setWaypoints")[0].Should().BeSameAs(map);
+        ArgsOf(module, "setWaypoints")[1].Should().BeSameAs(waypoints);
+        ArgsOf(module, "setInteractive")[1].Should().Be(true);
+
+        await plugin.DetachAsync();
+        ArgsOf(module, "detach")[0].Should().BeSameAs(map);
+    }
+
+    [Fact]
+    public async Task Directions_Event_Listener_Subscribes_And_Unsubscribes()
+    {
+        var (runtime, map) = CreateEnvironment();
+        var plugin = new DirectionsPlugin.DirectionsPlugin();
+        await plugin.InitializeAsync(map, runtime);
+        var module = runtime.ModuleFor("./_content/DirectionsPlugin/DirectionsPlugin.js");
+        module.Results["onEvent"] = "listener-1";
+        await plugin.AttachAsync();
+
+        var listener = await plugin.AddEventListenerAsync<DirectionsWaypointEventArgs>(
+            DirectionsEventType.AddWaypoint,
+            _ => { });
+        await listener.DisposeAsync();
+
+        ArgsOf(module, "onEvent")[0].Should().BeSameAs(map);
+        ArgsOf(module, "onEvent")[1].Should().Be("addwaypoint");
+        ArgsOf(module, "offListener").Should().Equal("listener-1");
+    }
 }
 
 /// <summary>
@@ -322,5 +455,72 @@ public class PluginOptionWireCoverageTests
         document.RootElement.GetProperty("style").GetProperty("version").GetInt32().Should().Be(8);
         document.RootElement.GetProperty("crs").GetString().Should().Be("EPSG:3413");
         document.RootElement.TryGetProperty("transformerId", out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public void NightLayer_Options_Use_Wire_Names_And_Defaults()
+    {
+        var json = Serialize(new NightLayerOptions
+        {
+            Opacity = 0.5,
+            Color = "#102030",
+            UpdateInterval = 0,
+            BeforeLayerId = "labels",
+        });
+
+        using var document = JsonDocument.Parse(json);
+        document.RootElement.GetProperty("opacity").GetDouble().Should().Be(0.5);
+        document.RootElement.GetProperty("color").GetString().Should().Be("#102030");
+        document.RootElement.GetProperty("updateInterval").GetInt32().Should().Be(0);
+        document.RootElement.GetProperty("beforeLayerId").GetString().Should().Be("labels");
+        document.RootElement.TryGetProperty("date", out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public void NightLayer_Options_Defaults_Are_Sent()
+    {
+        var json = Serialize(new NightLayerOptions());
+
+        using var document = JsonDocument.Parse(json);
+        document.RootElement.GetProperty("color").GetString().Should().Be("#000000");
+        document.RootElement.GetProperty("opacity").GetDouble().Should().Be(0.55);
+        document.RootElement.GetProperty("updateInterval").GetInt32().Should().Be(60000);
+    }
+
+    [Fact]
+    public void Inspect_Theme_Is_Lowercase_On_The_Wire()
+    {
+        var json = Serialize(new InspectOptions
+        {
+            Theme = InspectTheme.light,
+            ShowInspectMap = true,
+        });
+
+        using var document = JsonDocument.Parse(json);
+        document.RootElement.GetProperty("theme").GetString().Should().Be("light");
+        document.RootElement.GetProperty("showInspectMap").GetBoolean().Should().BeTrue();
+        document.RootElement.TryGetProperty("backgroundColor", out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Directions_Options_And_Bearings_Use_CamelCase_Wire_Names()
+    {
+        var optionsJson = Serialize(new DirectionsOptions
+        {
+            Profile = "walking",
+            PointsScalingFactor = 1.5,
+            RequestOptions = new Dictionary<string, string> { ["overview"] = "full" },
+        });
+        var bearingJson = Serialize(new DirectionsWaypointBearing { Bearing = 90, Tolerance = 15 });
+
+        using var options = JsonDocument.Parse(optionsJson);
+        options.RootElement.GetProperty("profile").GetString().Should().Be("walking");
+        options.RootElement.GetProperty("pointsScalingFactor").GetDouble().Should().Be(1.5);
+        options.RootElement.GetProperty("requestOptions").GetProperty("overview").GetString().Should().Be("full");
+        options.RootElement.TryGetProperty("api", out _).Should().BeFalse();
+
+        using var bearing = JsonDocument.Parse(bearingJson);
+        bearing.RootElement.GetProperty("bearing").GetDouble().Should().Be(90);
+        bearing.RootElement.GetProperty("tolerance").GetDouble().Should().Be(15);
     }
 }

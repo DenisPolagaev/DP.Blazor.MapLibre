@@ -36,5 +36,8 @@ builder.RootComponents.RegisterCustomElement<Framerate>("map-framerate");
 builder.RootComponents.RegisterCustomElement<GeoGrid>("map-geogrid");
 builder.RootComponents.RegisterCustomElement<Starfield>("map-starfield");
 builder.RootComponents.RegisterCustomElement<Projection>("map-projection");
+builder.RootComponents.RegisterCustomElement<NightLayer>("map-night-layer");
+builder.RootComponents.RegisterCustomElement<Inspect>("map-inspect");
+builder.RootComponents.RegisterCustomElement<Directions>("map-directions");
 
 await builder.Build().RunAsync();
