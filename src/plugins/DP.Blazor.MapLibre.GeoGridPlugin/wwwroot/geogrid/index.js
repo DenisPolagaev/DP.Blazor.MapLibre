@@ -368,9 +368,7 @@ class GeoGrid {
                 labelsContainer.remove();
             }
 
-            if (typeof this.map.isStyleLoaded === 'function' && this.map.isStyleLoaded()) {
-                this.removeGridLayersAndSources();
-            }
+            this.removeGridLayersAndSources();
         } catch {
             // Map may already be destroyed during navigation/disposal.
         }
@@ -478,10 +476,6 @@ class GeoGrid {
         && !!this.map.getSource(this.config.parallersSourceName)
         && !!this.map.getSource(this.config.meridiansSourceName);
     removeGridLayersAndSources = () => {
-        if (typeof this.map.isStyleLoaded === 'function' && !this.map.isStyleLoaded()) {
-            return;
-        }
-
         try {
             if (this.map.getLayer(this.config.parallersLayerName)) {
                 this.map.removeLayer(this.config.parallersLayerName);
