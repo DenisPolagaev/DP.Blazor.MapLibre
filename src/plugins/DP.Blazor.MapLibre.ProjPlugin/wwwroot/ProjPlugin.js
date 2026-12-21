@@ -20,6 +20,7 @@
 // such as the browser test harness.
 
 import { getMapState, peekMapState, deleteMapState } from '../DP.Blazor.MapLibre/PluginRuntime.js';
+import { overlayFor, recordSource } from '../DP.Blazor.MapLibre/js/runtime/index.js';
 
 const STATE_KEY = 'ProjPlugin';
 const DEFAULT_MAX_INPUT_TILES = 16;
@@ -214,7 +215,30 @@ function createMapState() {
         // the style from the theme is asynchronous (a URL style finishes loading long after setStyle returns), so a
         // CRS-to-CRS switch re-applies this document instead of whatever document the map happens to hold.
         sourceStyle: null,
+        // Runtime sources added through reprojectSource (active data layers), keyed by source id. Each entry keeps
+        // the real-coordinate source document so a CRS switch can reproject it into the new protocol and a return to
+        // Mercator/Globe can restore the original source for the runtime overlay replay.
+        sourceInputs: new Map(),
     };
+}
+
+function runtimeOverlayFor(map) {
+    const container = typeof map?.getContainer === 'function' ? map.getContainer() : null;
+    return container?.id ? overlayFor(container.id) : null;
+}
+
+// A source that reprojectSource added is a runtime overlay: MapLibre replays it after every setStyle from the
+// overlay store. Rewriting that stored spec keeps the replay on the active CRS; leaving the old reproj- URL in the
+// store would point the source at a protocol handler of the previous projection (or one that no longer exists).
+function recordRuntimeSource(map, sourceId, source) {
+    const overlay = runtimeOverlayFor(map);
+    if (overlay) {
+        recordSource(overlay, sourceId, source);
+    }
+}
+
+function isRuntimeSourceActive(map, overlay, sourceId) {
+    return !!map?.getSource?.(sourceId) || !!overlay?.sources?.has(sourceId);
 }
 
 function ownerOf(map) {
@@ -500,6 +524,71 @@ async function prepareStyle(rawStyle) {
     return { style, droppedSources: [...dropped] };
 }
 
+// Converts a real-coordinate source bounds box into the fake coordinate space the reprojected style renders in.
+// The corners of a projected bbox are not a rectangle, so the boundary is sampled before taking its bbox. Without
+// this, MapLibre would request tiles around the raw lon/lat box in fake space (the southern hemisphere tiles outside
+// a northern regional archive were the visible symptom).
+async function reprojectSourceBounds(source, projection) {
+    const bounds = source?.bounds;
+    if (!Array.isArray(bounds) || bounds.length !== 4 || !bounds.every(Number.isFinite)) {
+        return;
+    }
+
+    let [west, south, east, north] = bounds;
+    if (!(west < east && south < north)) {
+        return;
+    }
+
+    const area = projection.samplingArea;
+    if (Array.isArray(area) && area.length === 4) {
+        west = Math.max(west, area[0]);
+        south = Math.max(south, area[1]);
+        east = Math.min(east, area[2]);
+        north = Math.min(north, area[3]);
+        if (!(west < east && south < north)) {
+            return;
+        }
+    }
+
+    const samples = [];
+    const steps = 12;
+    for (let index = 0; index <= steps; index++) {
+        const t = index / steps;
+        const lon = west + (east - west) * t;
+        const lat = south + (north - south) * t;
+        samples.push([lon, south], [lon, north], [west, lat], [east, lat]);
+    }
+
+    let minLon = Infinity;
+    let minLat = Infinity;
+    let maxLon = -Infinity;
+    let maxLat = -Infinity;
+    let count = 0;
+    for (const [lon, lat] of await projection.toFake(samples)) {
+        if (!Number.isFinite(lon) || !Number.isFinite(lat)) {
+            continue;
+        }
+        count++;
+        minLon = Math.min(minLon, lon);
+        maxLon = Math.max(maxLon, lon);
+        minLat = Math.min(minLat, lat);
+        maxLat = Math.max(maxLat, lat);
+    }
+
+    if (count < 2 || !(maxLon > minLon) || !(maxLat > minLat)) {
+        return;
+    }
+
+    const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+    const pad = 1e-6;
+    source.bounds = [
+        clamp(minLon - pad, -180, 180),
+        clamp(minLat - pad, -85.051129, 85.051129),
+        clamp(maxLon + pad, -180, 180),
+        clamp(maxLat + pad, -85.051129, 85.051129),
+    ];
+}
+
 // Rewrites one source object in place: GeoJSON coordinates are reprojected, vector tile URLs are routed through a
 // protocol handler. `label` names the protocol; `sourceKey` (optional) enables replacement on repeated calls.
 async function reprojectSourceObject(source, context) {
@@ -519,6 +608,8 @@ async function reprojectSourceObject(source, context) {
         return source;
     }
 
+    await reprojectSourceBounds(source, projection);
+
     // The declared encoding selects the input decoder (MLT for our archives, MVT for third-party styles). The
     // handler always answers with MLT, so the rewritten source has to say so — otherwise MapLibre would run its MVT
     // decoder over the reprojected output.
@@ -527,7 +618,7 @@ async function reprojectSourceObject(source, context) {
     const reprojectTile = pipeline.createTileReprojector(
         projection,
         isPmtiles ? { kind: 'pmtiles' } : [...source.tiles],
-        { sourceId: label, maxInputTiles, encoding });
+        { sourceId: label, maxInputTiles, encoding, sourceBounds: source.bounds });
     const protocol = registerSourceProtocol(state, generation, label, sourceKey, reprojectTile);
 
     if (isPmtiles) {
@@ -580,7 +671,58 @@ async function reprojectStyleCore(options, state, generation) {
         // Sources the plugin could not reproject (raster: the basemap style ships a raster hillshade next to its
         // vector tiles). The host logs them: in projected mode those layers are simply not on the map.
         droppedSources: prepared.droppedSources,
+        projection,
+        pipeline,
+        maxInputTiles: args.maxInputTiles,
     };
+}
+
+// Re-projects the runtime sources that were added with reprojectSource into the new CRS and updates their stored
+// runtime-overlay spec, so the replay after setStyle points at the new protocol handler and fake-space bounds.
+async function refreshRuntimeSources(map, state, generation, result) {
+    if (state.sourceInputs.size === 0) {
+        return;
+    }
+
+    const overlay = runtimeOverlayFor(map);
+    for (const [sourceId, entry] of [...state.sourceInputs]) {
+        if (!isRuntimeSourceActive(map, overlay, sourceId)) {
+            state.sourceInputs.delete(sourceId);
+            continue;
+        }
+
+        const source = JSON.parse(JSON.stringify(entry.source));
+        await reprojectSourceObject(source, {
+            label: sourceId,
+            sourceKey: sourceId,
+            projection: result.projection,
+            pipeline: result.pipeline,
+            state,
+            generation,
+            maxInputTiles: entry.maxInputTiles ?? result.maxInputTiles,
+        });
+        recordRuntimeSource(map, sourceId, source);
+    }
+}
+
+// Restores the real-coordinate source specs of active runtime sources in the runtime overlay store. Called by the
+// host before loading the regular style when leaving a projected CRS.
+export function restoreRuntimeSources(map) {
+    const owner = ownerOf(map);
+    const state = owner ? peekMapState(owner, STATE_KEY) : null;
+    if (!owner || !state || state.sourceInputs.size === 0) {
+        return;
+    }
+
+    const overlay = runtimeOverlayFor(owner);
+    for (const [sourceId, entry] of [...state.sourceInputs]) {
+        if (!isRuntimeSourceActive(owner, overlay, sourceId)) {
+            state.sourceInputs.delete(sourceId);
+            continue;
+        }
+
+        recordRuntimeSource(owner, sourceId, entry.source);
+    }
 }
 
 function applyResult(map, state, generation, result, options) {
@@ -642,6 +784,13 @@ export function initialize(map) {
     stateFor(map);
 }
 
+// Warms the pipeline modules and the proj-wasm worker before the first CRS apply. The map, style and camera are
+// untouched. Safe to call repeatedly; loadPipeline() and getContext() cache their promises.
+export async function preload() {
+    const pipeline = await loadPipeline();
+    await pipeline.preload();
+}
+
 // Pure: returns the reprojected style without changing the map. Protocols created here are released by the next
 // apply on this map, by detach, or by dispose.
 export function reprojectStyle(options, map) {
@@ -682,6 +831,7 @@ export function reprojectCurrentStyle(options, map) {
 
         const generation = ++state.generation;
         const result = await reprojectStyleCore({ ...options, style }, state, generation);
+        await refreshRuntimeSources(target, state, generation, result);
         applyResult(target, state, generation, result, options);
         return toResultDto(result);
     });
@@ -697,16 +847,22 @@ export function reprojectSource(options, map) {
     return enqueue(state, async () => {
         const pipeline = await loadPipeline();
         const projection = await resolveProjection(args);
-        const source = JSON.parse(JSON.stringify(options.source));
+        const original = JSON.parse(JSON.stringify(options.source));
+        const source = JSON.parse(JSON.stringify(original));
+        const sourceId = options.sourceId ?? null;
         await reprojectSourceObject(source, {
-            label: options.sourceId ?? 'source',
-            sourceKey: options.sourceId ?? null,
+            label: sourceId ?? 'source',
+            sourceKey: sourceId,
             projection,
             pipeline,
             state,
             generation: state.generation,
             maxInputTiles: args.maxInputTiles,
         });
+
+        if (sourceId) {
+            state.sourceInputs.set(sourceId, { source: original, maxInputTiles: args.maxInputTiles });
+        }
 
         return {
             source,
@@ -717,17 +873,20 @@ export function reprojectSource(options, map) {
 
 // ----- coordinates ----------------------------------------------------------------
 
+// Non-finite results (a point outside the CRS domain) become null: NaN would serialize to null inside the JSON and
+// fail the C# double deserialization anyway; a null entry lets the caller skip the coordinate explicitly.
 export async function inverseTransformCoords(coordinates, transformerId) {
     const entry = getTransformerEntry(transformerId);
     const input = (coordinates ?? []).map((c) => [c.lng ?? c[0], c.lat ?? c[1]]);
     const real = await entry.projection.toReal(input);
-    return real.map(([lng, lat]) => ({ lng, lat }));
+    return real.map(([lng, lat]) => (Number.isFinite(lng) && Number.isFinite(lat) ? { lng, lat } : null));
 }
 
 export async function transformPoint(coordinate, transformerId) {
     const entry = getTransformerEntry(transformerId);
     const fake = await entry.projection.toFake([[coordinate.lng ?? coordinate[0], coordinate.lat ?? coordinate[1]]]);
-    return { lng: fake[0][0], lat: fake[0][1] };
+    const [lng, lat] = fake[0];
+    return Number.isFinite(lng) && Number.isFinite(lat) ? { lng, lat } : null;
 }
 
 export function releaseTransformer(transformerId) {

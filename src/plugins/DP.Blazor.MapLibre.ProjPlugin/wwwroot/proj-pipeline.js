@@ -44,6 +44,16 @@ const MAX_INPUT_FETCH_CONCURRENCY = 6;
 // One input cache per reprojected source. Entries are promises of ArrayBuffer and are evicted least-recently-used.
 const MAX_INPUT_CACHE = 256;
 
+// Reprojected HTTP-template output tiles are deterministic for a given CRS, template URL and z/x/y. The projection
+// objects are cached process-wide, so a global bounded LRU lets a CRS switch back (or a style reload in the same
+// CRS) reuse tiles that were already decoded, reprojected and encoded instead of redoing that work. Values are
+// promises of a private Uint8Array copy; callers always get their own copy because MapLibre may transfer the
+// protocol buffer to its worker. PMTiles archives are deliberately not cached here: a stable archive URL can be a
+// pointer whose content is rebuilt (incidents, vegetation field boundaries), and the URL alone cannot tell versions
+// apart. HTTP tile templates are versioned by their TileJSON URL, which every style reprojection fetches fresh.
+const MAX_OUTPUT_CACHE = 256;
+const outputTileCache = new Map();
+
 let contextPromise = null;
 
 async function getContext() {
@@ -78,19 +88,32 @@ async function getContext() {
 function flatTransform(op, coords, direction) {
     return (async () => {
         const count = coords.length;
-        const array = await proj.coordArray(count);
-        if (count > 0) {
-            const flat = new Array(count * 4).fill(0);
-            for (let i = 0; i < count; i++) {
-                const offset = i * 4;
-                flat[offset] = coords[i][0];
-                flat[offset + 1] = coords[i][1];
-            }
-            await proj.setCoords(array, flat);
-            await proj.projTransArray({ p: op, direction, n: count, coord: array });
+        const out = new Array(count);
+        if (count === 0) {
+            return out;
         }
 
-        const out = new Array(count);
+        const array = await proj.coordArray(count);
+        const flat = new Array(count * 4).fill(0);
+        for (let i = 0; i < count; i++) {
+            const offset = i * 4;
+            flat[offset] = coords[i][0];
+            flat[offset + 1] = coords[i][1];
+        }
+        await proj.setCoords(array, flat);
+        await proj.projTransArray({ p: op, direction, n: count, coord: array });
+
+        // The coord array is the plain { buffer: Float64Array } object coordArray() allocated above; read the
+        // transformed XY straight from it instead of asking getCoords() for a 4-element array per point.
+        const buffer = array?.buffer;
+        if (buffer && buffer.length >= count * 4) {
+            for (let i = 0; i < count; i++) {
+                const offset = i * 4;
+                out[i] = [buffer[offset], buffer[offset + 1]];
+            }
+            return out;
+        }
+
         for (let i = 0; i < count; i++) {
             const c = proj.getCoords(array, i);
             out[i] = [c[0], c[1]];
@@ -316,6 +339,10 @@ export async function createProjection(crs, areaOfUse, polarHemisphere = null) {
 
     const projection = {
         crs,
+        cacheKey: `${crs}|${areaOfUse ? areaOfUse.join(',') : ''}|${polarHemisphere ?? ''}`,
+        // The CRS's sampling extent (explicit area of use or proj.db); source bounds are clamped to it before they are
+        // projected so a regional CRS never receives world coordinates.
+        samplingArea,
         scale,
         offsetX,
         offsetY,
@@ -359,39 +386,37 @@ export async function createProjection(crs, areaOfUse, polarHemisphere = null) {
 
 // ----- tile math -------------------------------------------------------------
 
-function tileToMerc(z, x, y) {
-    const worldSize = 2 * MERC_MAX;
-    const size = worldSize / Math.pow(2, z);
-    return {
-        minX: -MERC_MAX + x * size,
-        maxX: -MERC_MAX + (x + 1) * size,
-        minY: MERC_MAX - (y + 1) * size,
-        maxY: MERC_MAX - y * size,
+// One tile (z/x/y) maps thousands of vertices. Build its affine Mercator constants once and return a converter
+// that works in numbers only - the per-point tile object and the repeated Math.pow() were pure overhead in the
+// decode loop (every input vertex) and in the encode loop (every output vertex).
+function inputTileLocalToLonLatTransform(z, x, y, extent = TILE_EXTENT) {
+    const size = (2 * MERC_MAX) / Math.pow(2, z);
+    const minX = -MERC_MAX + x * size;
+    const maxY = MERC_MAX - y * size;
+    const scale = size / extent;
+    return (px, py) => {
+        const mx = minX + px * scale;
+        const my = maxY - py * scale;
+        return [
+            mx / EARTH_RADIUS * DEG,
+            (2 * Math.atan(Math.exp(my / EARTH_RADIUS)) - Math.PI / 2) * DEG,
+        ];
     };
 }
 
-function mercToLonLat(x, y) {
-    return [x / EARTH_RADIUS * DEG, (2 * Math.atan(Math.exp(y / EARTH_RADIUS)) - Math.PI / 2) * DEG];
-}
-
-function lonLatToMerc(lon, lat) {
-    return [lon * RAD * EARTH_RADIUS, EARTH_RADIUS * Math.log(Math.tan(Math.PI / 4 + lat * RAD / 2))];
-}
-
-function inputTileLocalToLonLat(px, py, z, x, y, extent = TILE_EXTENT) {
-    const b = tileToMerc(z, x, y);
-    const mx = b.minX + (px / extent) * (b.maxX - b.minX);
-    const my = b.maxY - (py / extent) * (b.maxY - b.minY);
-    return mercToLonLat(mx, my);
-}
-
-function fakeToTileLocal(fake, z, x, y) {
-    const [mx, my] = lonLatToMerc(fake[0], fake[1]);
-    const b = tileToMerc(z, x, y);
-    return [
-        (mx - b.minX) / (b.maxX - b.minX) * TILE_EXTENT,
-        (b.maxY - my) / (b.maxY - b.minY) * TILE_EXTENT,
-    ];
+function fakeToTileLocalTransform(z, x, y) {
+    const size = (2 * MERC_MAX) / Math.pow(2, z);
+    const minX = -MERC_MAX + x * size;
+    const maxY = MERC_MAX - y * size;
+    const scale = TILE_EXTENT / size;
+    return (fake) => {
+        const mx = fake[0] * RAD * EARTH_RADIUS;
+        const my = EARTH_RADIUS * Math.log(Math.tan(Math.PI / 4 + fake[1] * RAD / 2));
+        return [
+            (mx - minX) * scale,
+            (maxY - my) * scale,
+        ];
+    };
 }
 
 // ----- Tile decoding (MLT + MVT input) -----------------------------------------
@@ -958,6 +983,14 @@ export function createTileReprojector(projection, input, options = {}) {
     const sourceId = options.sourceId ?? 'unnamed';
     const maxInputTiles = options.maxInputTiles ?? DEFAULT_MAX_INPUT_TILES;
     const inputEncoding = options.encoding === 'mvt' ? 'mvt' : 'mlt';
+    const sourceBounds = Array.isArray(options.sourceBounds)
+        && options.sourceBounds.length === 4
+        && options.sourceBounds.every(Number.isFinite)
+        && options.sourceBounds[0] < options.sourceBounds[2]
+        && options.sourceBounds[1] < options.sourceBounds[3]
+        ? options.sourceBounds
+        : null;
+    const boundsKey = sourceBounds ? sourceBounds.join(',') : '';
     if (!isPmtiles) {
         if (templates.length === 0) {
             throw new Error(`Source "${sourceId}" has no tile URL templates to reproject.`);
@@ -1053,16 +1086,42 @@ export function createTileReprojector(projection, input, options = {}) {
         return { z, x, y, archive: clean.slice(0, match.index).replace(/\/$/, '') };
     }
 
-    return async function reprojectTile(url) {
-        const { z, x, y, archive } = parseTileUrl(url);
+    // Output tiles come from the fake Mercator grid. A source bounds box in fake lon/lat clips the sampled output
+    // tile to the part that can actually carry data: a tile outside it returns immediately (MapLibre can ask for
+    // one in the frame before it has read the source metadata), and a partially covered edge tile no longer maps
+    // its empty half back to real tiles - the equatorial edge of a northern archive used to request a whole
+    // southern row of input tiles that then answered 404.
+    function outputTileSourceLocalBounds(z, x, y) {
+        if (!sourceBounds) {
+            return [0, 0, TILE_EXTENT, TILE_EXTENT];
+        }
+
+        const world = Math.pow(2, z);
+        const minPx = Math.max(0, Math.min(TILE_EXTENT, ((sourceBounds[0] + 180) / 360 * world - x) * TILE_EXTENT));
+        const maxPx = Math.max(0, Math.min(TILE_EXTENT, ((sourceBounds[2] + 180) / 360 * world - x) * TILE_EXTENT));
+        const minPy = Math.max(0, Math.min(TILE_EXTENT, (latToTileY(sourceBounds[3], z) - y) * TILE_EXTENT));
+        const maxPy = Math.max(0, Math.min(TILE_EXTENT, (latToTileY(sourceBounds[1], z) - y) * TILE_EXTENT));
+        return [minPx, minPy, maxPx, maxPy];
+    }
+
+    const computeTile = async (z, x, y, archive) => {
+        const [minPx, minPy, maxPx, maxPy] = outputTileSourceLocalBounds(z, x, y);
+        if (maxPx <= minPx || maxPy <= minPy) {
+            return new Uint8Array(0);
+        }
+
+        const fakeToTileLocal = fakeToTileLocalTransform(z, x, y);
 
         // Output tile covers the fake Mercator world; its corners can fall outside the CRS
         // domain, so sample a grid inside the tile and take the bbox of the finite results.
+        const outputToLonLat = inputTileLocalToLonLatTransform(z, x, y);
         const grid = [];
         const steps = 4;
         for (let gy = 0; gy <= steps; gy++) {
+            const py = minPy + (maxPy - minPy) * gy / steps;
             for (let gx = 0; gx <= steps; gx++) {
-                grid.push(inputTileLocalToLonLat(gx / steps * TILE_EXTENT, gy / steps * TILE_EXTENT, z, x, y));
+                const px = minPx + (maxPx - minPx) * gx / steps;
+                grid.push(outputToLonLat(px, py));
             }
         }
         const realGrid = await projection.toReal(grid);
@@ -1153,7 +1212,14 @@ export function createTileReprojector(projection, input, options = {}) {
             }
 
             const { xx, yy, tables } = decoded;
+            const inputTransforms = new Map();
             for (const table of tables) {
+                let inputToLonLat = inputTransforms.get(table.extent);
+                if (!inputToLonLat) {
+                    inputToLonLat = inputTileLocalToLonLatTransform(inputZoom, xx, yy, table.extent);
+                    inputTransforms.set(table.extent, inputToLonLat);
+                }
+
                 const layerMap = collected.get(table.name) ?? (() => {
                     const created = new Map();
                     collected.set(table.name, created);
@@ -1163,7 +1229,7 @@ export function createTileReprojector(projection, input, options = {}) {
                     const geometry = feature.geometry;
                     const realRings = geometry.coordinates.map((ring) =>
                         densifyRing(
-                            ring.map((p) => inputTileLocalToLonLat(p.x, p.y, inputZoom, xx, yy, table.extent)),
+                            ring.map((p) => inputToLonLat(p.x, p.y)),
                             0.25));
 
                     // Stitch fragments of the same feature across input tiles when the
@@ -1222,6 +1288,34 @@ export function createTileReprojector(projection, input, options = {}) {
 
         return encodeTileLayers(layers);
     };
+
+    return async function reprojectTile(url) {
+        const { z, x, y, archive } = parseTileUrl(url);
+        if (isPmtiles) {
+            return computeTile(z, x, y, archive);
+        }
+
+        const cacheKey = `${projection.cacheKey ?? projection.crs}|${inputEncoding}|${maxInputTiles}|${boundsKey}|${templates[0]}|${z}/${x}/${y}`;
+        const cached = outputTileCache.get(cacheKey);
+        if (cached !== undefined) {
+            outputTileCache.delete(cacheKey);
+            outputTileCache.set(cacheKey, cached);
+            return new Uint8Array(await cached);
+        }
+
+        const pending = computeTile(z, x, y, archive).then((bytes) => new Uint8Array(bytes));
+        outputTileCache.set(cacheKey, pending);
+        pending.catch(() => {
+            if (outputTileCache.get(cacheKey) === pending) {
+                outputTileCache.delete(cacheKey);
+            }
+        });
+        if (outputTileCache.size > MAX_OUTPUT_CACHE) {
+            outputTileCache.delete(outputTileCache.keys().next().value);
+        }
+
+        return new Uint8Array(await pending);
+    };
 }
 
 // Chains segments that share an endpoint into polylines. The previous version rescanned every segment for every
@@ -1238,7 +1332,10 @@ function mergeLines(segments, eps = 0.5) {
     const lines = segments.map((segment) => [segment[0], segment[1]]);
     const used = new Array(lines.length).fill(false);
     const buckets = new Map();
-    const bucketKey = (x, y) => `${Math.round(x / eps)}:${Math.round(y / eps)}`;
+    // Numeric key instead of a template string: the tile-local coordinates are small and the hill-climbing
+    // endpoint index runs this for every segment endpoint of a line layer. The stride is wide enough to pair signed
+    // bucket indices uniquely for any tile-local coordinate range.
+    const bucketKey = (x, y) => Math.round(x / eps) * 1048576 + Math.round(y / eps);
 
     const register = (index) => {
         for (const point of lines[index]) {
@@ -1264,7 +1361,7 @@ function mergeLines(segments, eps = 0.5) {
         const found = new Set();
         for (let dx = -1; dx <= 1; dx++) {
             for (let dy = -1; dy <= 1; dy++) {
-                const bucket = buckets.get(`${bx + dx}:${by + dy}`);
+                const bucket = buckets.get((bx + dx) * 1048576 + (by + dy));
                 if (!bucket) {
                     continue;
                 }
@@ -1328,6 +1425,12 @@ function mergeLines(segments, eps = 0.5) {
         result.push(head.length === 0 ? line : [...head.reverse(), ...line]);
     }
     return result;
+}
+
+// Loads the pipeline modules and initializes the proj-wasm worker ahead of the first CRS apply (called when the
+// projection control is about to be used). No projection operation is created.
+export async function preload() {
+    await getContext();
 }
 
 export function reprojectGeoJson(data, projection) {

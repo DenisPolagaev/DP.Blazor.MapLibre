@@ -61,6 +61,85 @@ test.describe('ProjPlugin', () => {
     expect(Number.isFinite(result.bounds._ne.lat)).toBe(true);
   });
 
+  test('source bounds are transformed into fake space', async ({ page }) => {
+    await openHarness(page);
+
+    const result = await page.evaluate(async () => {
+      const plugin = (window as any).__proj;
+      const style = {
+        version: 8,
+        sources: {
+          basemap: {
+            type: 'vector',
+            encoding: 'mvt',
+            bounds: [-180, 36, 180, 83],
+            tiles: ['http://127.0.0.1:4173/tiles/weather/{z}/{x}/{y}.mlt'],
+          },
+        },
+        layers: [{ id: 'basemap', type: 'line', source: 'basemap', 'source-layer': 'layer0' }],
+      };
+
+      const r = await plugin.reprojectStyle({ style, crs: 'ESRI:54030' });
+      return r.style.sources.basemap.bounds;
+    });
+
+    expect(result).toHaveLength(4);
+    expect(result.every((value: number) => Number.isFinite(value))).toBe(true);
+    expect(result[0]).toBeLessThan(result[2]);
+    expect(result[1]).toBeLessThan(result[3]);
+    // The northern regional box now sits in the northern band of Robinson fake space, not on the raw 36..83 box.
+    expect(result[1]).toBeGreaterThan(0);
+    expect(result[3]).toBeLessThanOrEqual(85.051129);
+  });
+
+  test('output tiles outside the source bounds short-circuit without fetching inputs', async ({ page }) => {
+    await openHarness(page);
+
+    const result = await page.evaluate(async () => {
+      const plugin = (window as any).__proj;
+      await plugin.reprojectStyle({
+        style: { version: 8, sources: {}, layers: [] },
+        crs: 'ESRI:54030',
+      });
+      const pipeline: any = await import('/_content/ProjPlugin/proj-pipeline.js');
+      const projection = await pipeline.createProjection('ESRI:54030', null);
+      const template = 'http://127.0.0.1:4173/tiles/weather/{z}/{x}/{y}.mlt';
+      const bounded = pipeline.createTileReprojector(
+        projection,
+        [template],
+        { sourceId: 'bounded', sourceBounds: [10, 10, 20, 20] });
+      const unbounded = pipeline.createTileReprojector(projection, [template], { sourceId: 'unbounded' });
+
+      const outside = await bounded('reproj://http://127.0.0.1:4173/tiles/weather/2/0/0.mlt');
+      const inside = await bounded('reproj://http://127.0.0.1:4173/tiles/weather/2/2/1.mlt');
+      const reference = await unbounded('reproj://http://127.0.0.1:4173/tiles/weather/2/2/1.mlt');
+      return { outside: outside.byteLength, inside: inside.byteLength, reference: reference.byteLength };
+    });
+
+    expect(result.outside).toBe(0);
+    expect(result.inside).toBeGreaterThan(100);
+    // The bounded tile only samples the intersecting part of the output tile, so it is smaller than the full one.
+    expect(result.inside).toBeLessThan(result.reference);
+  });
+
+  test('coordinates outside the projection domain become null', async ({ page }) => {
+    await openHarness(page);
+
+    const result = await page.evaluate(async () => {
+      const plugin = (window as any).__proj;
+      const r = await plugin.reprojectStyle({
+        style: { version: 8, sources: {}, layers: [] },
+        crs: 'ESRI:54030',
+      });
+      const inverse = await plugin.inverseTransformCoords([{ lng: 0, lat: 85 }], r.transformerId);
+      const forward = await plugin.transformPoint({ lng: 0, lat: 91 }, r.transformerId);
+      return { inverse, forward };
+    });
+
+    expect(result.inverse).toEqual([null]);
+    expect(result.forward).toBeNull();
+  });
+
   test('inverseTransformCoords recovers real lon/lat', async ({ page }) => {
     await openHarness(page);
 
@@ -308,6 +387,57 @@ test.describe('ProjPlugin', () => {
     expect(result.archiveTiles).toHaveLength(1);
     expect(result.archiveTiles[0]).toMatch(/^reproj-/);
     expect(result.archiveTiles[0]).toContain('http://127.0.0.1:4173/fire.pmtiles?v=2/{z}/{x}/{y}');
+  });
+
+  test('CRS switch re-projects runtime sources and restore returns them to real coordinates', async ({ page }) => {
+    await openHarness(page);
+
+    const result = await page.evaluate(async () => {
+      const plugin = (window as any).__proj;
+      const map = (window as any).__map;
+      const runtime: any = await import('/_content/DP.Blazor.MapLibre/js/runtime/index.js');
+      const overlay = runtime.overlayFor('map');
+
+      const first = await plugin.applyReprojection({
+        style: { version: 8, sources: {}, layers: [] },
+        crs: 'ESRI:54030',
+      });
+
+      const realTiles = ['http://127.0.0.1:4173/tiles/weather/{z}/{x}/{y}.mlt'];
+      const realBounds = [-130, 20, -60, 55];
+      const dynamic = await plugin.reprojectSource({
+        sourceId: 'dyn',
+        source: { type: 'vector', encoding: 'mlt', tiles: realTiles, bounds: realBounds },
+        crs: 'ESRI:54030',
+        transformerId: first.transformerId,
+      });
+      map.addSource('dyn', dynamic.source);
+      runtime.recordSource(overlay, 'dyn', dynamic.source);
+      runtime.recordLayer(overlay, { id: 'dyn-layer', type: 'line', source: 'dyn', 'source-layer': 'layer0' }, null);
+
+      await plugin.reprojectCurrentStyle({ crs: 'ESRI:54009' });
+      const switched = overlay.sources.get('dyn');
+
+      plugin.restoreRuntimeSources(map);
+      const restored = runtime.snapshotOverlay(overlay).sources.find((entry: any) => entry.id === 'dyn').spec;
+
+      return {
+        initialTiles: dynamic.source.tiles[0],
+        switchedTiles: switched.tiles[0],
+        switchedBounds: switched.bounds,
+        restoredTiles: restored.tiles,
+        restoredBounds: restored.bounds,
+      };
+    });
+
+    expect(result.initialTiles).toMatch(/^reproj-/);
+    expect(result.switchedTiles).toMatch(/^reproj-/);
+    expect(result.switchedTiles).not.toBe(result.initialTiles);
+    expect(result.switchedBounds).toHaveLength(4);
+    expect(result.switchedBounds.every((value: number) => Number.isFinite(value))).toBe(true);
+    expect(result.switchedBounds).not.toEqual([-130, 20, -60, 55]);
+    expect(result.restoredTiles).toEqual(['http://127.0.0.1:4173/tiles/weather/{z}/{x}/{y}.mlt']);
+    expect(result.restoredBounds).toEqual([-130, 20, -60, 55]);
   });
 
   test('releaseProjectionResources and getImportMap are wired', async ({ page }) => {

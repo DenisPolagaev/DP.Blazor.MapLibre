@@ -64,7 +64,9 @@ The core `DP.Blazor.MapLibre` package is referenced automatically.
 | `ApplyReprojectionAsync(ProjReprojectOptions)` | `setStyle`, then `fitBounds` (unless `FitBounds = false`) |
 | `ApplyCurrentStyleProjectionAsync(ProjMapProjectionOptions)` | reprojects the map's current style and applies it |
 | `ReprojectSourceAsync(ProjSourceReprojectOptions)` | none; rewrites one source for a layer added later |
-| `TransformPointAsync` / `InverseTransformCoordsAsync` | none; converts between real and fake coordinates |
+| `TransformPointAsync` / `InverseTransformCoordsAsync` | none; converts between real and fake coordinates (`null` outside the projection domain) |
+| `PreloadAsync()` | none; warms the pipeline modules and PROJ worker before the first CRS apply |
+| `RestoreRuntimeSourcesAsync()` | updates stored runtime-overlay sources back to real coordinates before leaving a projected CRS |
 | `GetImportMapAsync()` / `GetVendorManifestAsync()` | none; diagnostics |
 
 ## Import map
@@ -102,8 +104,11 @@ Copy the complete `imports` object returned by `GetImportMapAsync()`; the sample
 - **Axis order is normalised.** `proj_create_crs_to_crs` honours the CRS's declared axes, and EPSG:3035/EPSG:3034 for example are (northing, easting). The pipeline reads the axes once per CRS and works in (easting, northing), so such a CRS is not drawn transposed. Oblique polar axes are left as they are.
 - **One operation per CRS, both directions.** The forward transform is `PJ_FWD` and the inverse is the same pipeline in `PJ_INV`; a separately built reverse operation may pick a different transformation (EPSG:5070 sent it into a datum grid that this runtime cannot load).
 - **PROJ network lookups are off.** The runtime ships `proj.db` but no datum grids, and a lookup that waits for a grid download blocks the browser; PROJ falls back to a ballpark/Helmert transformation instead.
-- **The sampling area comes from the CRS.** When the caller gives no area of use, the plugin reads `proj_get_area_of_use` and samples that — feeding a regional CRS the whole world is what made some datum transformations misbehave.
-- Geometry is densified in real space, clipped per output tile and simplified (Douglas–Peucker, sub-pixel) before encoding.
+- **The sampling area comes from the CRS.** When the caller gives no area of use, the plugin reads `proj_get_area_of_use` and samples that - feeding a regional CRS the whole world is what made some datum transformations misbehave.
+- **A source `bounds` box is transformed into fake space.** The boundary is sampled and its bounding box is written back to the reprojected style source, so MapLibre requests only the tiles that can contain data instead of the raw lon/lat box interpreted in fake coordinates.
+- **Runtime sources follow a CRS switch.** Sources added with `ReprojectSourceAsync` are remembered with their real-coordinate document: changing CRS re-registers their protocol handlers and rewrites their runtime-overlay spec, while `RestoreRuntimeSourcesAsync` restores the real documents before the regular style replaces the projected one.
+- **Non-finite coordinates are never serialized.** `TransformPointAsync` and `InverseTransformCoordsAsync` return `null` entries when PROJ cannot represent a coordinate, so a point outside the projection domain skips interaction instead of failing JSON deserialization.
+- Geometry is densified in real space, clipped per output tile and simplified (Douglas-Peucker, sub-pixel) before encoding.
 
 ## Options
 

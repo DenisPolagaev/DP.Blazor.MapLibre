@@ -171,6 +171,16 @@ public sealed class ProjPlugin : MapLibreJsPlugin
     }
 
     /// <summary>
+    /// Warms the pipeline modules and the proj-wasm worker before the first CRS apply. The map, style and camera are
+    /// untouched; safe to call repeatedly. Use when the UI opens a projection picker or hovers its trigger.
+    /// </summary>
+    public async ValueTask PreloadAsync(CancellationToken cancellationToken = default)
+    {
+        EnsureInitialized();
+        await Module.InvokeVoidAsync("preload", cancellationToken);
+    }
+
+    /// <summary>
     /// Reprojects a single source (vector tile or GeoJSON) and returns the rewritten source. Used for data layers added
     /// after the basemap style was reprojected. Repeating a call with the same
     /// <see cref="ProjSourceReprojectOptions.SourceId"/> replaces the earlier protocol handler of that source. Attaches
@@ -198,9 +208,10 @@ public sealed class ProjPlugin : MapLibreJsPlugin
 
     /// <summary>
     /// Recovers real lon/lat from fake coordinates produced by the reprojected map
-    /// (for example from <c>queryRenderedFeatures</c>).
+    /// (for example from <c>queryRenderedFeatures</c>). Entries the CRS cannot represent
+    /// (for example a map point outside the projection domain) are returned as <c>null</c>.
     /// </summary>
-    public async Task<IReadOnlyList<LngLat>> InverseTransformCoordsAsync(
+    public async Task<IReadOnlyList<LngLat?>> InverseTransformCoordsAsync(
         IEnumerable<LngLat> coordinates,
         string transformerId,
         CancellationToken cancellationToken = default)
@@ -210,7 +221,7 @@ public sealed class ProjPlugin : MapLibreJsPlugin
         ArgumentException.ThrowIfNullOrWhiteSpace(transformerId);
 
         var payload = coordinates as IReadOnlyCollection<LngLat> ?? coordinates.ToList();
-        var result = await Module.InvokeAsync<List<LngLat>>(
+        var result = await Module.InvokeAsync<List<LngLat?>>(
             "inverseTransformCoords",
             cancellationToken,
             payload,
@@ -220,9 +231,10 @@ public sealed class ProjPlugin : MapLibreJsPlugin
 
     /// <summary>
     /// Transforms a real lon/lat into the fake coordinate space used by the reprojected map,
-    /// for example to position a marker.
+    /// for example to position a marker. Returns <c>null</c> when the coordinate lies outside
+    /// the projection's domain.
     /// </summary>
-    public async Task<LngLat> TransformPointAsync(
+    public async Task<LngLat?> TransformPointAsync(
         LngLat coordinate,
         string transformerId,
         CancellationToken cancellationToken = default)
@@ -231,7 +243,7 @@ public sealed class ProjPlugin : MapLibreJsPlugin
         ArgumentNullException.ThrowIfNull(coordinate);
         ArgumentException.ThrowIfNullOrWhiteSpace(transformerId);
 
-        return await Module.InvokeAsync<LngLat>(
+        return await Module.InvokeAsync<LngLat?>(
             "transformPoint",
             cancellationToken,
             coordinate,
@@ -251,6 +263,16 @@ public sealed class ProjPlugin : MapLibreJsPlugin
     #endregion
 
     #region Diagnostics
+
+    /// <summary>
+    /// Rewrites the runtime overlay specs of sources added with <see cref="ReprojectSourceAsync"/> back to their
+    /// real-coordinate documents, so the regular style replay after leaving a projected CRS restores them properly.
+    /// </summary>
+    public async Task RestoreRuntimeSourcesAsync(CancellationToken cancellationToken = default)
+    {
+        EnsureInitialized();
+        await Module.InvokeVoidAsync("restoreRuntimeSources", cancellationToken, MapReference);
+    }
 
     /// <summary>
     /// Clears the process-wide projection cache and releases the transformers created for this map. Transformer ids
