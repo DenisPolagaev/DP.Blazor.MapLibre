@@ -85,6 +85,80 @@ function installToggleCallback(state, control) {
     control.options.toggleCallback = showInspectMap => notifyToggle(state, Boolean(showInspectMap));
 }
 
+/**
+ * Replaces the upstream style swap. Upstream calls map.setStyle without options, so MapLibre
+ * tries to diff the generated inspect style against the previous one and can leave stale
+ * inspect layers behind (e.g. a source used by an old generated layer cannot be removed).
+ * A full style replacement keeps toggle-on/toggle-off symmetric.
+ */
+function isInspectStyle(map) {
+    const style = map?.getStyle?.();
+    return !!(style?.metadata && 'maplibregl-inspect:inspect' in style.metadata);
+}
+
+function collectSources(map) {
+    const style = map?.getStyle?.();
+    const sources = {};
+    if (!style?.sources) {
+        return sources;
+    }
+
+    for (const [sourceId, source] of Object.entries(style.sources)) {
+        if (source?.type === 'vector') {
+            const sourceLayers = new Set();
+            for (const layer of style.layers ?? []) {
+                if (layer.source === sourceId && typeof layer['source-layer'] === 'string') {
+                    sourceLayers.add(layer['source-layer']);
+                }
+            }
+
+            // When tiles have already loaded, the source knows every vector layer in the tile.
+            const tileManager = map.style?.tileManagers?.[sourceId];
+            const tileSource = tileManager?.getSource?.();
+            if (Array.isArray(tileSource?.vectorLayerIds)) {
+                for (const sourceLayer of tileSource.vectorLayerIds) {
+                    sourceLayers.add(sourceLayer);
+                }
+            }
+
+            sources[sourceId] = [...sourceLayers];
+        } else if (source?.type === 'geojson') {
+            sources[sourceId] = [];
+        }
+    }
+
+    return sources;
+}
+
+function renderInspector(control) {
+    const map = control._map;
+    if (!map) {
+        return;
+    }
+
+    if (control._showInspectMap) {
+        if (control.options.useInspectStyle && !isInspectStyle(map)) {
+            const style = control._inspectStyle();
+            if (style) {
+                style.metadata = Object.assign({}, style.metadata, { 'maplibregl-inspect:inspect': true });
+                map.setStyle(style, { diff: false });
+            }
+        }
+        control._toggle.setMapIcon();
+        return;
+    }
+
+    if (control._originalStyle && isInspectStyle(map)) {
+        const originalStyle = control._originalStyle;
+        control._originalStyle = null;
+        if (control.options.useInspectStyle) {
+            map.setStyle(originalStyle, { diff: false });
+        }
+        control._popup?.remove();
+        control._toggle.setInspectIcon();
+    }
+}
+
 function clearToggleListeners(state) {
     for (const listenerId of [...state.listenerIds]) {
         offListener(listenerId);
@@ -126,7 +200,12 @@ export function addControl(map, options, position = 'top-right') {
 
     const control = new MaplibreInspect(normalizeOptions(options));
     installToggleCallback(state, control);
+    control.render = () => renderInspector(control);
     map.addControl(control, position);
+    // When the control is added after the initial map load, the upstream sourcedata listener
+    // has no future event to discover sources from. Seed the current vector/geojson sources so
+    // the first inspect render already has its generated layers.
+    control.sources = Object.assign({}, control.sources, collectSources(map));
 
     // Upstream captures the pre-inspect style only from later style events. When the control is
     // added after the style has loaded, toggling inspect off would not restore it; seed the capture

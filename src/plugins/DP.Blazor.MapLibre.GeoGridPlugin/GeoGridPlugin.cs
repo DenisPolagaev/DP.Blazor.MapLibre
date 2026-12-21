@@ -51,7 +51,7 @@ public sealed class GeoGridPlugin : MapLibreJsPlugin
     /// </summary>
     public async ValueTask RemoveGeoGridAsync()
     {
-        if (!IsAttached)
+        if (!IsInitialized)
         {
             return;
         }

@@ -129,8 +129,16 @@ function startTimer(map, state) {
 
 function removeLayerAndSource(map) {
     try {
-        if (map.getLayer?.(LAYER_ID)) {
-            map.removeLayer(LAYER_ID);
+        const layerIds = map.getStyle?.()?.layers
+            ?.filter(layer => layer.source === SOURCE_ID)
+            .map(layer => layer.id) ?? [];
+        if (map.getLayer?.(LAYER_ID) && !layerIds.includes(LAYER_ID)) {
+            layerIds.push(LAYER_ID);
+        }
+        for (const layerId of layerIds) {
+            if (map.getLayer?.(layerId)) {
+                map.removeLayer(layerId);
+            }
         }
     } catch (error) {
         console.warn('[NightLayer] Failed to remove the night layer.', error);
@@ -242,9 +250,10 @@ export function detach(map) {
     const state = peekMapState(map, STATE_KEY);
     if (state) {
         stopTimer(state);
-        removeLayerAndSource(map);
     }
-
+    // Remove any overlay left in the active style even when the module state was already
+    // dropped (for example after a style replacement or a remount).
+    removeLayerAndSource(map);
     deleteMapState(map, STATE_KEY);
 }
 

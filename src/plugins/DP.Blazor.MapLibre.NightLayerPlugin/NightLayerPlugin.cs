@@ -52,7 +52,7 @@ public sealed class NightLayerPlugin : MapLibreJsPlugin
     /// <summary>Removes the night overlay from the map.</summary>
     public async ValueTask RemoveAsync()
     {
-        if (!IsAttached)
+        if (!IsInitialized)
         {
             return;
         }
