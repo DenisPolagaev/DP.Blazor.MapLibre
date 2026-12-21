@@ -197,6 +197,30 @@ public class MapComponentPluginTests
     }
 
     [Fact]
+    public async Task RegisterPlugin_During_Same_Plugin_Initialization_Awaits_It()
+    {
+        using var context = CreateContext();
+        var gated = new GatedPlugin();
+        var sentinel = new SignalPlugin();
+        var cut = context.RenderComponent<MapLibre>(parameters => parameters
+            .Add(component => component.Plugins, new IMapLibrePlugin[] { gated, sentinel }));
+
+        await gated.Entered;
+
+        // The setup loop is still initializing the gated plugin. A duplicate registration must
+        // wait for that initialization instead of returning with an uninitialized plugin.
+        var registration = cut.Instance.RegisterPlugin(gated);
+        await Task.Yield();
+        registration.IsCompleted.Should().BeFalse();
+
+        gated.Release();
+        await sentinel.Entered;
+        await registration;
+
+        gated.IsInitialized.Should().BeTrue();
+    }
+
+    [Fact]
     public async Task Dispose_Disposes_Registered_Plugins()
     {
         using var context = CreateContext();

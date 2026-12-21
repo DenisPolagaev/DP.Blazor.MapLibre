@@ -187,7 +187,7 @@ public partial class MapLibre : ComponentBase, IAsyncDisposable
     #endregion
 
     /// <inheritdoc />
-    protected override async Task OnParametersSetAsync()
+    protected override void OnParametersSet()
     {
         if (UseRegisteredPlugins && !_registeredPluginTypes)
         {
@@ -199,7 +199,7 @@ public partial class MapLibre : ComponentBase, IAsyncDisposable
                 {
                     _pluginScope ??= Services.GetRequiredService<IServiceScopeFactory>().CreateAsyncScope();
                     var plugin = (IMapLibrePlugin)_pluginScope.Value.ServiceProvider.GetRequiredService(pluginType);
-                    await RegisterPlugin(plugin);
+                    QueuePluginForSetup(plugin);
                 }
             }
         }
@@ -208,9 +208,30 @@ public partial class MapLibre : ComponentBase, IAsyncDisposable
         {
             foreach (var plugin in Plugins.ToArray())
             {
-                await RegisterPlugin(plugin);
+                QueuePluginForSetup(plugin);
             }
         }
+    }
+
+    /// <summary>
+    /// Adds a plugin that is supplied as a component parameter before the map is created. The
+    /// setup loop in <see cref="OnAfterRenderAsync"/> initializes it; waiting here would block
+    /// the first render that creates the JavaScript map.
+    /// </summary>
+    private void QueuePluginForSetup(IMapLibrePlugin plugin)
+    {
+        ArgumentNullException.ThrowIfNull(plugin);
+        if (_plugins.Contains(plugin))
+        {
+            return;
+        }
+
+        if (plugin is MapLibrePluginBase pluginBase)
+        {
+            pluginBase.Logger = Logger;
+        }
+
+        _plugins.Add(plugin);
     }
 
     /// <summary>
@@ -264,8 +285,6 @@ public partial class MapLibre : ComponentBase, IAsyncDisposable
 
     #region Setup
 
-    private bool _mapInitialized;
-
     /// <summary>
     /// Completes when the first render has either stored the JavaScript map reference or failed, so
     /// <see cref="OnLoadCallback"/> can wait for it without polling.
@@ -276,10 +295,10 @@ public partial class MapLibre : ComponentBase, IAsyncDisposable
     private Exception? _mapInstanceError;
 
     /// <summary>
-    /// Plugins whose initialization has already completed. It lets the setup loop skip plugins that a
-    /// caller registered and initialized while the loop was still running.
+    /// Initialization task per plugin. It lets concurrent registrations and the setup loop share
+    /// one initialization and wait for it instead of using a plugin that is still being initialized.
     /// </summary>
-    private readonly HashSet<IMapLibrePlugin> _initializedPlugins = [];
+    private readonly Dictionary<IMapLibrePlugin, Task> _pluginInitializations = [];
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -320,16 +339,13 @@ public partial class MapLibre : ComponentBase, IAsyncDisposable
             _mapInstanceCreated.TrySetResult();
 
             // Load the plugins after the map has been initialized. Plugins registered while this loop
-            // runs (for example from a child component's OnAfterRender) are initialized by that caller
-            // and skipped here through _initializedPlugins.
+            // runs (for example from a child component's OnAfterRender) already own an initialization
+            // task and are skipped here through _pluginInitializations.
             IMapLibrePlugin? next;
-            while ((next = _plugins.FirstOrDefault(p => !_initializedPlugins.Contains(p))) is not null)
+            while ((next = _plugins.FirstOrDefault(p => !_pluginInitializations.ContainsKey(p))) is not null)
             {
-                _initializedPlugins.Add(next);
                 await InitializePluginOrRemoveAsync(next);
             }
-
-            _mapInitialized = true;
         }
         catch (Exception exception)
         {
@@ -352,15 +368,52 @@ public partial class MapLibre : ComponentBase, IAsyncDisposable
     {
         try
         {
-            await InitializeRegisteredPluginAsync(plugin);
+            await SchedulePluginInitializationAsync(plugin);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             Logger.LogError(ex, "Plugin '{Plugin}' failed to initialize on map '{ContainerId}' and was removed.",
                 plugin.GetType().Name, JsContainerId);
+        }
+    }
+
+    /// <summary>
+    /// Starts plugin initialization once and caches the task. A second caller waits for the same
+    /// initialization instead of observing a plugin that is not ready yet. A failed initialization
+    /// removes and disposes the plugin before completing the task with the exception.
+    /// </summary>
+    private Task SchedulePluginInitializationAsync(
+        IMapLibrePlugin plugin,
+        CancellationToken cancellationToken = default)
+    {
+        if (_pluginInitializations.TryGetValue(plugin, out var existing))
+        {
+            return existing;
+        }
+
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pluginInitializations[plugin] = completion.Task;
+        _ = InitializePluginCoreAsync(plugin, completion, cancellationToken);
+        return completion.Task;
+    }
+
+    private async Task InitializePluginCoreAsync(
+        IMapLibrePlugin plugin,
+        TaskCompletionSource completion,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await InitializeRegisteredPluginAsync(plugin, cancellationToken);
+            completion.TrySetResult();
+        }
+        catch (Exception exception)
+        {
             _plugins.Remove(plugin);
-            _initializedPlugins.Remove(plugin);
+            _pluginInitializations.Remove(plugin);
             await DisposePluginSafelyAsync(plugin);
+            completion.TrySetException(exception);
         }
     }
 
@@ -395,47 +448,63 @@ public partial class MapLibre : ComponentBase, IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(plugin);
 
-        if (_plugins.Contains(plugin))
+        if (!_plugins.Contains(plugin))
         {
+            if (plugin is MapLibrePluginBase pluginBase)
+            {
+                pluginBase.Logger = Logger;
+            }
+
+            _plugins.Add(plugin);
+        }
+
+        if (_pluginInitializations.TryGetValue(plugin, out var inFlight))
+        {
+            await inFlight.WaitAsync(cancellationToken);
             return;
         }
 
-        if (plugin is MapLibrePluginBase pluginBase)
+        if (_mapObject is null)
         {
-            pluginBase.Logger = Logger;
+            if (_disposed)
+            {
+                return;
+            }
+
+            // No map instance yet: wait until OnAfterRenderAsync creates it and drains the queued
+            // plugins (or initialize it ourselves below if the setup loop did not claim it yet).
+            await _mapInstanceCreated.Task;
+            if (_disposed)
+            {
+                return;
+            }
+
+            if (_mapObject is null)
+            {
+                throw new InvalidOperationException(
+                    "Map JavaScript instance was not created; the plugin cannot be initialized.",
+                    _mapInstanceError);
+            }
         }
 
-        _plugins.Add(plugin);
-
-        if (!_mapInitialized && (_mapObject is null || _disposed))
+        if (_pluginInitializations.TryGetValue(plugin, out inFlight))
         {
-            // No map instance yet (or it is gone): OnAfterRenderAsync initializes the queued plugins
-            // together with the map setup.
+            await inFlight.WaitAsync(cancellationToken);
             return;
         }
 
-        if (!_initializedPlugins.Add(plugin))
+        if (!_plugins.Contains(plugin))
         {
-            // Claimed by the setup loop, which is initializing it right now.
-            return;
+            // A failed setup initialization removed and disposed the plugin: do not resurrect it.
+            throw new InvalidOperationException(
+                $"{plugin.GetType().Name} failed to initialize and was removed from the map.");
         }
 
-        try
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            // The map instance exists: initialize now instead of waiting for the setup loop to reach
-            // this plugin. Otherwise a caller could add a source that needs the plugin's JavaScript side
-            // (MapLibre falls back to fetch for an unknown protocol and drops every request).
-            await InitializeRegisteredPluginAsync(plugin, cancellationToken);
-        }
-        catch
-        {
-            // Roll back so a failed registration does not leave a half-initialized plugin in the registry.
-            _plugins.Remove(plugin);
-            _initializedPlugins.Remove(plugin);
-            await DisposePluginSafelyAsync(plugin);
-            throw;
-        }
+        // The map instance exists: initialize now instead of waiting for the setup loop to reach
+        // this plugin. Otherwise a caller could add a source that needs the plugin's JavaScript side
+        // (MapLibre falls back to fetch for an unknown protocol and drops every request).
+        await SchedulePluginInitializationAsync(plugin, cancellationToken)
+            .WaitAsync(cancellationToken);
     }
 
     /// <summary>
@@ -456,7 +525,7 @@ public partial class MapLibre : ComponentBase, IAsyncDisposable
             return;
         }
 
-        _initializedPlugins.Remove(plugin);
+        _pluginInitializations.Remove(plugin);
 
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -551,7 +620,7 @@ public partial class MapLibre : ComponentBase, IAsyncDisposable
         }
 
         _plugins.Clear();
-        _initializedPlugins.Clear();
+        _pluginInitializations.Clear();
 
         if (_pluginScope is { } pluginScope)
         {
@@ -650,7 +719,6 @@ public partial class MapLibre : ComponentBase, IAsyncDisposable
         {
             _dotNetObjectReference?.Dispose();
             _dotNetObjectReference = null!;
-            _mapInitialized = false;
             // Release a callback still waiting for the map reference; it reports the missing map itself.
             _mapInstanceCreated.TrySetResult();
         }
