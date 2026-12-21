@@ -1427,10 +1427,49 @@ function mergeLines(segments, eps = 0.5) {
     return result;
 }
 
-// Loads the pipeline modules and initializes the proj-wasm worker ahead of the first CRS apply (called when the
-// projection control is about to be used). No projection operation is created.
-export async function preload() {
-    await getContext();
+// Lists the Earth projected CRS definitions bundled in proj.db in one struct-list call. Geographical, vertical,
+// compound/engineering and extraterrestrial CRS are not valid targets for the portal's Earth map; deprecated rows
+// are skipped as well. The compact { code, name, bounds } shape keeps the JS interop payload small (about 6.8k
+// entries) and gives the host map its initial extent.
+const PROJECTED_CRS_TYPE = 15;
+
+export async function listCrs() {
+    const context = await getContext();
+    const entries = await proj.projGetCrsInfoListFromDatabase({ context, auth_name: null });
+    const seen = new Set();
+    const rows = [];
+    for (const entry of entries ?? []) {
+        const authName = entry['auth-name'] ?? entry.authName;
+        const celestialBody = entry['celestial-body-name'] ?? entry.celestialBodyName;
+        const deprecated = entry.deprecated === true || entry.deprecated === 1 || entry.deprecated === 'true';
+        if (entry.type !== PROJECTED_CRS_TYPE
+            || deprecated
+            || !authName
+            || !entry.code
+            || !entry.name
+            || (celestialBody != null && String(celestialBody).toLowerCase() !== 'earth')) {
+            continue;
+        }
+
+        const code = `${authName}:${entry.code}`;
+        if (seen.has(code)) {
+            continue;
+        }
+        seen.add(code);
+
+        const bounds = [
+            Number(entry['west-lon-degree'] ?? entry.westLonDegree),
+            Number(entry['south-lat-degree'] ?? entry.southLatDegree),
+            Number(entry['east-lon-degree'] ?? entry.eastLonDegree),
+            Number(entry['north-lat-degree'] ?? entry.northLatDegree),
+        ];
+        rows.push({
+            code,
+            name: String(entry.name).replace(/_/g, ' ').replace(/\s+/g, ' ').trim(),
+            bounds: bounds.every(Number.isFinite) ? bounds : null,
+        });
+    }
+    return rows;
 }
 
 export function reprojectGeoJson(data, projection) {

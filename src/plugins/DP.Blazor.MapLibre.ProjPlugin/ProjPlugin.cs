@@ -172,12 +172,23 @@ public sealed class ProjPlugin : MapLibreJsPlugin
 
     /// <summary>
     /// Warms the pipeline modules and the proj-wasm worker before the first CRS apply. The map, style and camera are
-    /// untouched; safe to call repeatedly. Use when the UI opens a projection picker or hovers its trigger.
+    /// untouched; safe to call repeatedly.
     /// </summary>
     public async ValueTask PreloadAsync(CancellationToken cancellationToken = default)
     {
         EnsureInitialized();
         await Module.InvokeVoidAsync("preload", cancellationToken);
+    }
+
+    /// <summary>
+    /// Lists the Earth projected (non-deprecated) CRS definitions bundled in <c>proj.db</c>. Geographical, vertical,
+    /// compound and engineering CRS are not valid targets for the map and are omitted. The list is read once by the
+    /// host's projection picker and cached there.
+    /// </summary>
+    public async Task<IReadOnlyList<ProjCrsInfo>> ListCrsAsync(CancellationToken cancellationToken = default)
+    {
+        EnsureInitialized();
+        return await Module.InvokeAsync<List<ProjCrsInfo>>("listCrs", cancellationToken);
     }
 
     /// <summary>

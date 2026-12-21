@@ -791,6 +791,12 @@ export async function preload() {
     await pipeline.preload();
 }
 
+// Lists the Earth projected CRS definitions bundled in proj.db for a projection picker. The map is untouched.
+export async function listCrs() {
+    const pipeline = await loadPipeline();
+    return pipeline.listCrs();
+}
+
 // Pure: returns the reprojected style without changing the map. Protocols created here are released by the next
 // apply on this map, by detach, or by dispose.
 export function reprojectStyle(options, map) {

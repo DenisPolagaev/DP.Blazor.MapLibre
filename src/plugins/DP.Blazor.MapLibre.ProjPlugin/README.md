@@ -66,6 +66,7 @@ The core `DP.Blazor.MapLibre` package is referenced automatically.
 | `ReprojectSourceAsync(ProjSourceReprojectOptions)` | none; rewrites one source for a layer added later |
 | `TransformPointAsync` / `InverseTransformCoordsAsync` | none; converts between real and fake coordinates (`null` outside the projection domain) |
 | `PreloadAsync()` | none; warms the pipeline modules and PROJ worker before the first CRS apply |
+| `ListCrsAsync()` | none; lists the Earth projected CRS bundled in `proj.db` (code, canonical name, area of use) |
 | `RestoreRuntimeSourcesAsync()` | updates stored runtime-overlay sources back to real coordinates before leaving a projected CRS |
 | `GetImportMapAsync()` / `GetVendorManifestAsync()` | none; diagnostics |
 
