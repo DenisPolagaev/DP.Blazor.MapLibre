@@ -86,7 +86,7 @@ async function registerProtocol() {
  * One range request; the result is cached per URL for the page lifetime — an archive URL either never changes or is
  * versioned with `?v=`. A failed read is not cached, so a retry can succeed.
  *
- * @returns {Promise<{tileType: number, encoding: string|null, minZoom: number, maxZoom: number}>}
+ * @returns {Promise<{tileType: number, encoding: string|null, minZoom: number, maxZoom: number, minLon: number, minLat: number, maxLon: number, maxLat: number}>}
  */
 export async function getArchiveInfo(url) {
     const shared = sharedState();
@@ -101,6 +101,10 @@ export async function getArchiveInfo(url) {
                 encoding: VECTOR_TILE_ENCODINGS[header.tileType] ?? null,
                 minZoom: header.minZoom,
                 maxZoom: header.maxZoom,
+                minLon: header.minLon,
+                minLat: header.minLat,
+                maxLon: header.maxLon,
+                maxLat: header.maxLat,
             };
         })();
         pending.catch(() => {

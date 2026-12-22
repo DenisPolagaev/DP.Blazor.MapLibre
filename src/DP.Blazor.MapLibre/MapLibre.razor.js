@@ -1528,7 +1528,15 @@ export function calculateCameraOptionsFromTo(container, from, altitudeFrom, to, 
  * @returns {Object} The camera options to fit the bounds within the specified container.
  */
 export function cameraForBounds(container, bounds, options) {
-    return mapInstances[container].cameraForBounds(bounds, options);
+    // .NET serializes LngLatBounds as { _sw, _ne }; MapLibre's cameraForBounds expects
+    // [[west, south], [east, north]] like fitBounds below.
+    const normalized = bounds && bounds._sw && bounds._ne
+        ? [
+            [bounds._sw.lng, bounds._sw.lat],
+            [bounds._ne.lng, bounds._ne.lat]
+        ]
+        : bounds;
+    return mapInstances[container].cameraForBounds(normalized, options);
 }
 
 /**

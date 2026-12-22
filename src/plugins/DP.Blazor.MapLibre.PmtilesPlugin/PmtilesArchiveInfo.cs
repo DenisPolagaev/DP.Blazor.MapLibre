@@ -21,4 +21,20 @@ public sealed class PmtilesArchiveInfo
 
     [JsonPropertyName("maxZoom")]
     public int MaxZoom { get; set; }
+
+    /// <summary>Archive WGS84 west bound from the PMTiles header.</summary>
+    [JsonPropertyName("minLon")]
+    public double MinLon { get; set; }
+
+    /// <summary>Archive WGS84 south bound from the PMTiles header.</summary>
+    [JsonPropertyName("minLat")]
+    public double MinLat { get; set; }
+
+    /// <summary>Archive WGS84 east bound from the PMTiles header.</summary>
+    [JsonPropertyName("maxLon")]
+    public double MaxLon { get; set; }
+
+    /// <summary>Archive WGS84 north bound from the PMTiles header.</summary>
+    [JsonPropertyName("maxLat")]
+    public double MaxLat { get; set; }
 }
