@@ -78,6 +78,107 @@ test('reprojects an MVT tile and answers with MLT', async ({ page }) => {
   expect(result.finite).toBe(true);
 });
 
+test('reprojected polygons keep a clean boundary when a source tile has an edge needle', async ({ page }) => {
+  await page.goto('/proj.html');
+  await page.waitForFunction(() => (window as any).__projReady || (window as any).__projError);
+  expect(await page.evaluate(() => (window as any).__projError ?? null)).toBeFalsy();
+
+  const result = await page.evaluate(async () => {
+    const plugin = (window as any).__proj;
+    await plugin.reprojectStyle({ style: { version: 8, sources: {}, layers: [] }, crs: 'ESRI:54030' });
+    const Pbf = (await import('pbf')).default;
+    const pipeline: any = await import('/_content/ProjPlugin/proj-pipeline.js');
+    const mlt: any = await import('@maplibre/mlt');
+
+    // OpenMapTiles ocean tiles carry a sub-pixel needle along the antimeridian edge (points near x=0).
+    // Clipping that ring to the source square used to leave a zero-width spike, and the closing edge was
+    // not densified, so Robinson output had a self-intersecting ring and a straight chunk of globe boundary.
+    const zigzag = (value: number) => (value << 1) ^ (value >> 31);
+    const ring = [[-64, -64], [4160, -64], [4160, 4160], [1, 4012], [0, 382], [0, 4010], [-64, 3919]];
+    const geometry = [(1 & 0x7) | (1 << 3), zigzag(ring[0][0]), zigzag(ring[0][1])];
+    geometry.push((2 & 0x7) | ((ring.length - 1) << 3));
+    for (let i = 1; i < ring.length; i++) {
+      geometry.push(zigzag(ring[i][0] - ring[i - 1][0]), zigzag(ring[i][1] - ring[i - 1][1]));
+    }
+    geometry.push((7 & 0x7) | (1 << 3));
+
+    const pbf = new Pbf();
+    pbf.writeMessage(3, (_layer: any, layer: any) => {
+      layer.writeVarintField(15, 2);
+      layer.writeStringField(1, 'water');
+      layer.writeMessage(2, (_feature: any, feature: any) => {
+        feature.writeVarintField(1, 308300);
+        feature.writePackedVarint(2, [0, 0]);
+        feature.writeVarintField(3, 3);
+        feature.writePackedVarint(4, geometry);
+      });
+      layer.writeStringField(3, 'class');
+      layer.writeMessage(4, (_value: any, value: any) => value.writeStringField(1, 'ocean'));
+      layer.writeVarintField(5, 4096);
+    });
+    const bytes: Uint8Array = pbf.finish();
+    const tileUrl = `data:application/octet-stream;base64,${btoa(String.fromCharCode(...bytes))}`;
+
+    const projection = await pipeline.createProjection('ESRI:54030', null);
+    const reprojectTile = pipeline.createTileReprojector(projection, [tileUrl], {
+      sourceId: 'openmaptiles',
+      encoding: 'mvt',
+    });
+    const output: Uint8Array = await reprojectTile('reproj://openmaptiles/1/0/1.mlt');
+    const tables = mlt.decodeTile(output);
+    const water = tables.find((table: any) => table.name === 'water');
+    const feature = water?.getFeatures()[0];
+    const rings: any[][] = [];
+    const walk = (node: any) => {
+      if (!Array.isArray(node)) return;
+      if (node.length > 0 && node[0] && typeof node[0] === 'object' && !Array.isArray(node[0])) {
+        rings.push(node);
+        return;
+      }
+      node.forEach(walk);
+    };
+    walk(feature?.geometry?.coordinates);
+
+    const crosses = (a: any, b: any, c: any, d: any) => {
+      const ccw = (p: any, q: any, r: any) => (r.y - p.y) * (q.x - p.x) > (q.y - p.y) * (r.x - p.x);
+      return ccw(a, c, d) !== ccw(b, c, d) && ccw(a, b, c) !== ccw(a, b, d);
+    };
+    let selfIntersections = 0;
+    const outer = rings[0] ?? [];
+    for (let i = 0; i < outer.length - 1; i++) {
+      for (let j = i + 2; j < outer.length - 1; j++) {
+        if (i === 0 && j === outer.length - 2) continue;
+        if (crosses(outer[i], outer[i + 1], outer[j], outer[j + 1])) selfIntersections++;
+      }
+    }
+
+    const fake = (await projection.toFake([[-180, -45]]))[0];
+    const latToTileY = (lat: number, z: number) => {
+      const m = Math.log(Math.tan(Math.PI / 4 + Math.max(-85.051128, Math.min(85.051128, lat)) * Math.PI / 360));
+      return (1 - m / Math.PI) / 2 * Math.pow(2, z);
+    };
+    const expected = [
+      ((fake[0] + 180) / 360 * 2 - 0) * 4096,
+      (latToTileY(fake[1], 1) - 1) * 4096,
+    ];
+    const nearestBoundaryVertex = Math.min(...outer.map((p) => Math.hypot(p.x - expected[0], p.y - expected[1])));
+
+    return {
+      ringCount: rings.length,
+      outerPoints: outer.length,
+      selfIntersections,
+      nearestBoundaryVertex,
+      expected,
+    };
+  });
+
+  expect(result.ringCount).toBeGreaterThan(0);
+  expect(result.selfIntersections).toBe(0);
+  // The antimeridian side is densified through the projection, so the ring follows the curved boundary
+  // (without it the closing edge was one chord and the midpoint at latitude -45° sat hundreds of units away).
+  expect(result.nearestBoundaryVertex).toBeLessThan(100);
+});
+
 test('reprojectStyle keeps an MVT basemap source and forces MLT on the output', async ({ page }) => {
   await page.goto('/proj.html');
   await page.waitForFunction(() => (window as any).__projReady || (window as any).__projError);

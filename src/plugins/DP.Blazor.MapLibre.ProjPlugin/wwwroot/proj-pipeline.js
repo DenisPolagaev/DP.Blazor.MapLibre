@@ -711,6 +711,141 @@ function ringArea(ring) {
     return area / 2;
 }
 
+// Removes out-and-back needles left by clipping a tile polygon to its own square (a source tile can carry a
+// sub-pixel spike along its edge; OpenMapTiles ocean tiles do exactly that at the antimeridian). A needle vertex
+// has both neighbours within a few tile units of each other while standing far away from them. Left in place,
+// reprojection turns the needle into a self-intersecting ring that breaks triangulation and paints slivers
+// outside the polygon. Coordinates are [x, y] arrays; a closed ring stays closed.
+function removeSpikes(ring, tolerance = 4) {
+    const limit = tolerance * tolerance;
+    const same = (a, b) => a[0] === b[0] && a[1] === b[1];
+    const distanceSquared = (a, b) => {
+        const dx = a[0] - b[0];
+        const dy = a[1] - b[1];
+        return dx * dx + dy * dy;
+    };
+    const closed = ring.length > 1 && same(ring[0], ring[ring.length - 1]);
+    let points = [];
+    for (const point of ring) {
+        if (points.length === 0 || !same(points[points.length - 1], point)) {
+            points.push(point);
+        }
+    }
+    if (closed && points.length > 1 && same(points[0], points[points.length - 1])) {
+        points.pop();
+    }
+
+    let removed = true;
+    while (removed && points.length >= 3) {
+        removed = false;
+        const next = [];
+        for (let i = 0; i < points.length; i++) {
+            const previous = points[(i + points.length - 1) % points.length];
+            const current = points[i];
+            const after = points[(i + 1) % points.length];
+            if (distanceSquared(previous, after) <= limit
+                && (distanceSquared(current, previous) > limit || distanceSquared(current, after) > limit)) {
+                removed = true;
+                continue;
+            }
+            next.push(current);
+        }
+        points = [];
+        for (const point of next) {
+            if (points.length === 0 || !same(points[points.length - 1], point)) {
+                points.push(point);
+            }
+        }
+    }
+
+    if (closed && points.length >= 3) {
+        points.push([points[0][0], points[0][1]]);
+    }
+    return points;
+}
+
+// Clips one decoded input tile's geometry to its own 0..extent square. A source tile carries a buffer
+// outside that square for seamless flat rendering; when tiles are reprojected and merged into one output
+// tile, that buffer would overlap neighbouring tiles (and any longitude beyond ±180° is wrapped by PROJ),
+// producing self-intersecting rings. Each tile keeps only its own area; adjacent tiles share the exact
+// boundary vertices.
+function clipInputGeometry(geometry, extent) {
+    const coordinates = geometry?.coordinates;
+    if (!Array.isArray(coordinates)) {
+        return [];
+    }
+
+    const within = (p) => p.x >= 0 && p.x <= extent && p.y >= 0 && p.y <= extent;
+    const type = geometry.type;
+    const rings = [];
+    if (type === GEOMETRY_TYPE.POINT || type === GEOMETRY_TYPE.MULTIPOINT) {
+        for (const ring of coordinates) {
+            const kept = ring.filter(within);
+            if (kept.length > 0) {
+                rings.push(kept);
+            }
+        }
+        return rings;
+    }
+
+    if (type === GEOMETRY_TYPE.LINESTRING || type === GEOMETRY_TYPE.MULTILINESTRING) {
+        for (const line of coordinates) {
+            if (line.length === 0) {
+                continue;
+            }
+            if (line.every(within)) {
+                rings.push(line);
+                continue;
+            }
+            for (let index = 1; index < line.length; index++) {
+                const segment = clipSegment(
+                    [line[index - 1].x, line[index - 1].y],
+                    [line[index].x, line[index].y],
+                    extent,
+                    0);
+                if (!segment) {
+                    continue;
+                }
+                const [start, end] = segment;
+                if (start[0] === end[0] && start[1] === end[1]) {
+                    continue;
+                }
+                rings.push([
+                    { x: start[0], y: start[1] },
+                    { x: end[0], y: end[1] },
+                ]);
+            }
+        }
+        return rings;
+    }
+
+    if (type === GEOMETRY_TYPE.POLYGON || type === GEOMETRY_TYPE.MULTIPOLYGON) {
+        for (const ring of coordinates) {
+            if (ring.length < 3) {
+                continue;
+            }
+            const points = ring.map((p) => [p.x, p.y]);
+            const clipped = points.every(within)
+                ? points
+                : clipPolygon(points, extent, 0);
+            const cleaned = removeSpikes(clipped);
+            if (cleaned.length >= 3) {
+                // Close the ring explicitly: densifyRing only subdivides consecutive vertices, so an implicit
+                // last-to-first edge would stay one straight chord along a curved projected boundary.
+                const first = cleaned[0];
+                const last = cleaned[cleaned.length - 1];
+                const closed = first[0] === last[0] && first[1] === last[1]
+                    ? cleaned
+                    : [...cleaned, [first[0], first[1]]];
+                rings.push(closed.map(([x, y]) => ({ x, y })));
+            }
+        }
+        return rings;
+    }
+
+    return [];
+}
+
 // Subdivide segments in real lon/lat so curved projections render smoothly and clipping
 // stays accurate. Linear interpolation in lon/lat is a good approximation for small steps.
 function densifyRing(ring, maxDegrees) {
@@ -740,6 +875,25 @@ function latToTileY(lat, z) {
 // Pick the highest input zoom whose bbox tile footprint stays within `maxTiles` — the same budget the
 // enumeration below enforces, so the documented MaxInputTiles option is the one knob that decides both the
 // requested detail and the number of requests per output tile.
+//
+// A bbox edge that lands exactly on a tile boundary belongs to the previous tile for its right/bottom edge:
+// `floor(edge)` would add the next tile column/row that only touches the boundary and pull in an extra,
+// irrelevant input tile (for a hemisphere boundary that is the whole opposite hemisphere).
+function tileColumnRange(west, east, world) {
+    const start = Math.max(0, Math.min(world, (west + 180) / 360 * world));
+    const end = Math.max(0, Math.min(world, (east + 180) / 360 * world));
+    const tx0 = Math.min(world - 1, Math.floor(start));
+    const tx1 = Math.min(world - 1, Math.max(tx0, Math.ceil(end) - 1));
+    return [tx0, tx1];
+}
+
+function tileRowRange(south, north, z) {
+    const world = Math.pow(2, z);
+    const ty0 = Math.max(0, Math.min(world - 1, Math.floor(latToTileY(north, z))));
+    const ty1 = Math.max(ty0, Math.min(world - 1, Math.ceil(latToTileY(south, z)) - 1));
+    return [ty0, ty1];
+}
+
 function chooseInputZoom(west, east, south, north, outputZ, maxTiles) {
     const fullLon = east - west >= 359.999;
     for (let z = Math.min(outputZ, 14); z >= 0; z--) {
@@ -748,13 +902,11 @@ function chooseInputZoom(west, east, south, north, outputZ, maxTiles) {
         if (fullLon) {
             columns = world;
         } else {
-            const tx0 = Math.floor((west + 180) / 360 * world);
-            const tx1 = Math.floor((east + 180) / 360 * world);
+            const [tx0, tx1] = tileColumnRange(west, east, world);
             columns = tx1 >= tx0 ? tx1 - tx0 + 1 : (world - tx0) + (tx1 + 1);
         }
-        const ty0 = Math.floor(latToTileY(north, z));
-        const ty1 = Math.floor(latToTileY(south, z));
-        const rows = Math.abs(ty1 - ty0) + 1;
+        const [ty0, ty1] = tileRowRange(south, north, z);
+        const rows = ty1 - ty0 + 1;
         if (columns * rows <= maxTiles) {
             return z;
         }
@@ -942,11 +1094,11 @@ function buildPolygonGeometry(fakeRings) {
             continue;
         }
         // Winding is preserved on purpose: it is what separates exteriors from holes below.
-        const clipped = clipPolygon(usable, TILE_EXTENT, 8);
+        const clipped = removeSpikes(clipPolygon(usable, TILE_EXTENT, 8));
         if (clipped.length < 3 || Math.abs(ringArea(clipped)) <= 1) {
             continue;
         }
-        const simplified = simplifyClosedPath(simplifyRing(clipped));
+        const simplified = removeSpikes(simplifyClosedPath(simplifyRing(clipped)));
         if (simplified.length >= 3) {
             rings.push(simplified);
         }
@@ -1145,24 +1297,13 @@ export function createTileReprojector(projection, input, options = {}) {
                 xColumns.push(i);
             }
         } else {
-            const wrap = (value) => ((value % world) + world) % world;
-            const tx0 = wrap(Math.floor((west + 180) / 360 * world));
-            const tx1 = wrap(Math.floor((east + 180) / 360 * world));
-            if (tx1 >= tx0) {
-                for (let i = tx0; i <= tx1; i++) {
-                    xColumns.push(i);
-                }
-            } else {
-                for (let i = tx0; i < world; i++) {
-                    xColumns.push(i);
-                }
-                for (let i = 0; i <= tx1; i++) {
-                    xColumns.push(i);
-                }
+            const [tx0, tx1] = tileColumnRange(west, east, world);
+            for (let i = tx0; i <= tx1; i++) {
+                xColumns.push(i);
             }
         }
         const y0 = Math.max(0, Math.min(world - 1, Math.floor(latToTileY(north, inputZoom))));
-        const y1 = Math.max(0, Math.min(world - 1, Math.floor(latToTileY(south, inputZoom))));
+        const y1 = Math.max(y0, Math.min(world - 1, Math.ceil(latToTileY(south, inputZoom)) - 1));
 
         const candidateCount = (y1 - y0 + 1) * xColumns.length;
         if (candidateCount > maxInputTiles) {
@@ -1227,7 +1368,16 @@ export function createTileReprojector(projection, input, options = {}) {
                 })();
                 for (const feature of table.features) {
                     const geometry = feature.geometry;
-                    const realRings = geometry.coordinates.map((ring) =>
+                    // Source tiles carry a buffer outside their own 0..extent square. Reprojected geometry is
+                    // clipped to the source tile before it reaches the CRS: a point in the buffer beyond the
+                    // antimeridian (for example lon -182.8°) would otherwise be wrapped by PROJ to +177°, turning
+                    // a tile-boundary polygon into a self-intersecting ring across the whole projected map.
+                    const clippedRings = clipInputGeometry(geometry, table.extent);
+                    if (clippedRings.length === 0) {
+                        continue;
+                    }
+
+                    const realRings = clippedRings.map((ring) =>
                         densifyRing(
                             ring.map((p) => inputToLonLat(p.x, p.y)),
                             0.25));
