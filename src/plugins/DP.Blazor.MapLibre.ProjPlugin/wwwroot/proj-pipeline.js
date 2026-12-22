@@ -894,24 +894,35 @@ function tileRowRange(south, north, z) {
     return [ty0, ty1];
 }
 
-function chooseInputZoom(west, east, south, north, outputZ, maxTiles) {
-    const fullLon = east - west >= 359.999;
-    for (let z = Math.min(outputZ, 14); z >= 0; z--) {
+function inputTileCount(west, east, south, north, z) {
+    const [tx0, tx1] = tileColumnRange(west, east, Math.pow(2, z));
+    const [ty0, ty1] = tileRowRange(south, north, z);
+    return (tx1 - tx0 + 1) * (ty1 - ty0 + 1);
+}
+
+// Pick the input zoom whose tiles have about the same scale as the output tile: the real-world bbox of one
+// output tile should span roughly one input tile on its longer side. For world projections that is the output
+// zoom itself; for a regional CRS the fake world is scaled up to the region's extent, while the requested fake
+// zoom stays small, so the same zoom would fetch one coarse z1 tile for all of France.
+function chooseInputZoom(west, east, south, north, outputZ, maxTiles, maxInputZoom = 14) {
+    const spanTarget = 1.6;
+    const heightSpan = (z) => Math.abs(latToTileY(south, z) - latToTileY(north, z));
+    const resolutionSpan = (z) => {
         const world = Math.pow(2, z);
-        let columns;
-        if (fullLon) {
-            columns = world;
-        } else {
-            const [tx0, tx1] = tileColumnRange(west, east, world);
-            columns = tx1 >= tx0 ? tx1 - tx0 + 1 : (world - tx0) + (tx1 + 1);
-        }
-        const [ty0, ty1] = tileRowRange(south, north, z);
-        const rows = ty1 - ty0 + 1;
-        if (columns * rows <= maxTiles) {
-            return z;
-        }
+        const width = east - west >= 359.999 ? world : (east - west) / 360 * world;
+        return Math.max(width, heightSpan(z));
+    };
+
+    let z = Math.min(outputZ, maxInputZoom);
+    while (z > 0 && inputTileCount(west, east, south, north, z) > maxTiles) {
+        z--;
     }
-    return 0;
+    while (z < maxInputZoom
+        && resolutionSpan(z + 1) <= spanTarget
+        && inputTileCount(west, east, south, north, z + 1) <= maxTiles) {
+        z++;
+    }
+    return z;
 }
 
 // ----- output geometry --------------------------------------------------------
@@ -1134,6 +1145,9 @@ export function createTileReprojector(projection, input, options = {}) {
     const templates = Array.isArray(input) ? input : (input?.templates ?? []);
     const sourceId = options.sourceId ?? 'unnamed';
     const maxInputTiles = options.maxInputTiles ?? DEFAULT_MAX_INPUT_TILES;
+    const maxInputZoom = Number.isInteger(options.maxInputZoom) && options.maxInputZoom >= 0
+        ? Math.min(14, options.maxInputZoom)
+        : 14;
     const inputEncoding = options.encoding === 'mvt' ? 'mvt' : 'mlt';
     const sourceBounds = Array.isArray(options.sourceBounds)
         && options.sourceBounds.length === 4
@@ -1288,7 +1302,7 @@ export function createTileReprojector(projection, input, options = {}) {
 
         // Enumerate input Mercator tiles covering the real bbox (handles full-longitude
         // bboxes and antimeridian wrap, both common for polar/global projections).
-        const inputZoom = chooseInputZoom(west, east, south, north, z, maxInputTiles);
+        const inputZoom = chooseInputZoom(west, east, south, north, z, maxInputTiles, maxInputZoom);
         const world = Math.pow(2, inputZoom);
         const fullLon = east - west >= 359.999;
         const xColumns = [];
@@ -1445,7 +1459,7 @@ export function createTileReprojector(projection, input, options = {}) {
             return computeTile(z, x, y, archive);
         }
 
-        const cacheKey = `${projection.cacheKey ?? projection.crs}|${inputEncoding}|${maxInputTiles}|${boundsKey}|${templates[0]}|${z}/${x}/${y}`;
+        const cacheKey = `${projection.cacheKey ?? projection.crs}|${inputEncoding}|${maxInputTiles}|${maxInputZoom}|${boundsKey}|${templates[0]}|${z}/${x}/${y}`;
         const cached = outputTileCache.get(cacheKey);
         if (cached !== undefined) {
             outputTileCache.delete(cacheKey);

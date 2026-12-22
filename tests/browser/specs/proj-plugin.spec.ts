@@ -107,8 +107,11 @@ test.describe('ProjPlugin', () => {
       const bounded = pipeline.createTileReprojector(
         projection,
         [template],
-        { sourceId: 'bounded', sourceBounds: [10, 10, 20, 20] });
-      const unbounded = pipeline.createTileReprojector(projection, [template], { sourceId: 'unbounded' });
+        { sourceId: 'bounded', sourceBounds: [10, 10, 20, 20], maxInputZoom: 2 });
+      const unbounded = pipeline.createTileReprojector(
+        projection,
+        [template],
+        { sourceId: 'unbounded', maxInputZoom: 2 });
 
       const outside = await bounded('reproj://http://127.0.0.1:4173/tiles/weather/2/0/0.mlt');
       const inside = await bounded('reproj://http://127.0.0.1:4173/tiles/weather/2/2/1.mlt');

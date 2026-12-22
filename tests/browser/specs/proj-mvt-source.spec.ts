@@ -179,6 +179,56 @@ test('reprojected polygons keep a clean boundary when a source tile has an edge 
   expect(result.nearestBoundaryVertex).toBeLessThan(100);
 });
 
+test('regional CRS samples higher input zoom than a world CRS for the same output tile', async ({ page }) => {
+  await page.goto('/proj.html');
+  await page.waitForFunction(() => (window as any).__projReady || (window as any).__projError);
+  expect(await page.evaluate(() => (window as any).__projError ?? null)).toBeFalsy();
+
+  const result = await page.evaluate(async () => {
+    const plugin = (window as any).__proj;
+    await plugin.reprojectStyle({ style: { version: 8, sources: {}, layers: [] }, crs: 'ESRI:54030' });
+    const pipeline: any = await import('/_content/ProjPlugin/proj-pipeline.js');
+    const originalFetch = globalThis.fetch.bind(globalThis);
+    const fixture = await originalFetch('/tiles/weather/2/0/0.mlt').then((response) => response.arrayBuffer());
+    const template = 'http://127.0.0.1:4173/tiles/weather/{z}/{x}/{y}.mlt';
+
+    async function requestedZooms(crs: string, area: number[] | null) {
+      const requests: string[] = [];
+      globalThis.fetch = async (input: any, init?: any) => {
+        const url = String(input);
+        if (url.includes('/tiles/weather/')) {
+          requests.push(url);
+          return new Response(fixture, { status: 200, headers: { 'Content-Type': 'application/octet-stream' } });
+        }
+        return originalFetch(input, init);
+      };
+      try {
+        const projection = await pipeline.createProjection(crs, area);
+        const reprojectTile = pipeline.createTileReprojector(projection, [template], {
+          sourceId: crs,
+          encoding: 'mlt',
+        });
+        await reprojectTile('reproj://http://127.0.0.1:4173/tiles/weather/1/0/1.mlt');
+        return requests.map((url) => Number(url.match(/weather\/(\d+)\//)?.[1] ?? -1));
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    }
+
+    return {
+      local: await requestedZooms('EPSG:2154', [-9.86, 41.15, 10.38, 51.56]),
+      world: await requestedZooms('ESRI:54030', null),
+    };
+  });
+
+  expect(result.world.length).toBeGreaterThan(0);
+  expect(result.world.every((zoom: number) => zoom === 1)).toBe(true);
+  // The same z1 output tile covers a small region of France in Lambert-93, so it needs the matching
+  // higher-zoom input tiles instead of one coarse z1 world tile.
+  expect(result.local.length).toBeGreaterThan(0);
+  expect(result.local.every((zoom: number) => zoom >= 4 && zoom <= 14)).toBe(true);
+});
+
 test('reprojectStyle keeps an MVT basemap source and forces MLT on the output', async ({ page }) => {
   await page.goto('/proj.html');
   await page.waitForFunction(() => (window as any).__projReady || (window as any).__projError);

@@ -23,7 +23,7 @@ test('all polar output tiles load with features', async ({ page }) => {
     const out: any[] = [];
     for (const { crs, area } of items) {
       const projection = await pipeline.createProjection(crs, area);
-      const reprojectTile = pipeline.createTileReprojector(projection, [template]);
+      const reprojectTile = pipeline.createTileReprojector(projection, [template], { maxInputZoom: 2 });
       for (const z of [1, 2]) {
         const world = Math.pow(2, z);
         const empty: string[] = [];

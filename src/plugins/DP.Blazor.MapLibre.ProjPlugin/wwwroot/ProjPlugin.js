@@ -615,10 +615,13 @@ async function reprojectSourceObject(source, context) {
     // decoder over the reprojected output.
     const encoding = sourceEncoding(source);
     const isPmtiles = !!source.__pmtilesArchive;
+    const maxInputZoom = Number.isFinite(source.maxzoom)
+        ? Math.max(0, Math.min(14, Math.floor(source.maxzoom)))
+        : undefined;
     const reprojectTile = pipeline.createTileReprojector(
         projection,
         isPmtiles ? { kind: 'pmtiles' } : [...source.tiles],
-        { sourceId: label, maxInputTiles, encoding, sourceBounds: source.bounds });
+        { sourceId: label, maxInputTiles, maxInputZoom, encoding, sourceBounds: source.bounds });
     const protocol = registerSourceProtocol(state, generation, label, sourceKey, reprojectTile);
 
     if (isPmtiles) {
